@@ -11,8 +11,8 @@
 
 const APP = {
   TZ: 'Asia/Manila', SUPPLIER: 'Robinsons Merchandise',
-  SESSION_IDLE: 7200, SESSION_MAX: 21600, HASH_ROUNDS: 1000,
-  MAX_FAILS: 5, LOCK_SECONDS: 900, PUB_TTL: 120, PUB_KEY: 'pub_v1',
+  SESSION_IDLE: 7200, SESSION_MAX: 21600, HASH_ROUNDS: 8, HASH_ROUNDS_V1: 1000,
+  MAX_FAILS: 5, LOCK_SECONDS: 900, PUB_TTL: 600, ROWS_TTL: 600, PUB_KEY: 'pub_v3',
   FAVICON: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ozamiz_City_seal.svg?width=64'
 };
 const ROLES = { ADMIN: 'Admin', IT: 'IT', COORD: 'Coordinator' };
@@ -62,8 +62,8 @@ const ENTITIES = {
     F('return_date', 'Return Date', 'date', true),
     F('barangay_id', 'Returned From (Barangay)', 'ref', true, { ref: 'barangays' }),
     F('item_id', 'Goods / Item', 'ref', true, { ref: 'items' }),
-    F('quantity', 'Quantity Returned', 'number', true, { min: 1 }),
-    F('condition', 'Condition', 'select', true, { opts: ['Unclaimed', 'Damaged'] }),
+    F('quantity', 'Quantity Returned', 'number', true, { min: 0, hint: 'Unclaimed goods returned in good condition (added back to stock).' }),
+    F('damaged_qty', 'Quantity Damaged', 'number', true, { min: 0, def: 0, hint: 'Damaged goods returned to the warehouse (logged separately, not added to stock).' }),
     F('received_by', 'Received By (GSO)', 'text', true),
     F('remarks', 'Remarks', 'textarea', false)] },
   users: { sheet: 'Users', label: 'User Accounts', one: 'User', prefix: 'USR', fields: [
@@ -85,10 +85,16 @@ const PERMS = {
 
 /* ---------- Web app entry (thin) ---------- */
 function doGet() {
-  return HtmlService.createHtmlOutputFromFile('index')
+  const out = HtmlService.createHtmlOutputFromFile('index')
     .setTitle('Pamaskong Handog 2026 | City of Ozamiz')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  try {
+    const r = publicReport();
+    if (r && r.ok) out.append('<script>window.__PH_BOOT__=' + JSON.stringify(r.data).replace(/</g, '\\u003c') + ';</script>');
+  } catch (e) { console.error(e); }
+  try { out.setFaviconUrl(APP.FAVICON); } catch (e) {}
+  return out;
 }
 
 const POST_API = {
@@ -103,7 +109,9 @@ const POST_API = {
   bulkAddBarangays: bulkAddBarangays,
   dashboard: dashboard,
   reportData: reportData,
-  audit: audit
+  audit: audit,
+  bootstrap: bootstrap,
+  ping: ping
 };
 
 function doPost(e) {
@@ -136,6 +144,7 @@ function setup() {
   props.setProperty('SPREADSHEET_ID', ss.getId());
   DB_ = ss; SHEETS_ = {}; MEMO_ = {};
   Object.keys(ENTITIES).forEach(k => ensureSheet_(ss, ENTITIES[k].sheet, cols_(k), textIdx_(k)));
+  try { migrateReturns_(ss.getSheetByName('Returns')); } catch (e) { console.error(e); }
   ensureSheet_(ss, 'Audit', AUDIT_COLS, AUDIT_COLS.map((c, i) => i));
   const blank = ss.getSheetByName('Sheet1');
   if (blank && ss.getSheets().length > 1 && blank.getLastRow() === 0) ss.deleteSheet(blank);
@@ -173,7 +182,10 @@ function publicReport() {
       generated: nowIso_(),
       rows: a.rows.map(r => ({ item: r.item, unit: r.unit, barangay: r.barangay, schedule_date: r.schedule_date,
         delivery_date: r.delivery_date, delivered: r.delivered, dist_date: r.dist_date,
-        claimed: r.claimed, unclaimed: r.unclaimed, damaged: r.damaged }))
+        claimed: r.claimed, unclaimed: r.unclaimed, damaged: r.damaged })),
+      // landing-page filters + "Stocks On-Hand" card (aggregated figures only)
+      stock: a.stock.map(x => ({ item: x.item, unit: x.unit, onHand: x.onHand })),
+      barangays: a.brgy.map(b => b.name)
     };
     c.put(APP.PUB_KEY, JSON.stringify(out), APP.PUB_TTL);
     return out;
@@ -183,24 +195,29 @@ function publicReport() {
 /* ---------- Auth ---------- */
 function login(username, password) {
   return wrap_(() => {
-    const u = String(username || '').trim().toLowerCase(), c = CacheService.getScriptCache(), fk = 'lf_' + u;
+    const u = String(username || '').trim().toLowerCase(), pw = String(password || ''), c = CacheService.getScriptCache(), fk = 'lf_' + u;
     if (u.length > 40) throw new Error('Invalid username or password.');
     if ((+c.get(fk) || 0) >= APP.MAX_FAILS) throw new Error('Too many failed attempts. Try again in 15 minutes.');
-    const user = cached_('usr_all', APP.PUB_TTL, () => readAll_('users')).filter(x => x.username === u)[0];
-    if (!user || user.status !== 'Active' || hash_(String(password || ''), user.salt) !== user.hash) {
+    const user = readAll_('users').filter(x => x.username === u)[0];
+    const chk = user && user.status === 'Active' ? checkPw_(pw, user) : null;
+    if (!chk || !chk.ok) {
       c.put(fk, String((+c.get(fk) || 0) + 1), APP.LOCK_SECONDS);
       audit_({ username: u || '-', role: '-' }, 'LOGIN_FAILED', 'users', user ? user.id : '', 'Invalid credentials or inactive account');
       throw new Error('Invalid username or password.');
     }
     c.remove(fk);
-    const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: user.role, iat: Date.now() };
+    if (chk.legacy) {
+      try {
+        locked_(() => { const salt = Utilities.getUuid(); writeObj_('users', Object.assign({}, user, { salt: salt, hash: hash_(pw, salt) })); });
+      } catch (e) { console.error(e); }
+    }
+    const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: user.role, iat: Date.now(), t: Date.now() };
     sessionPut_(s);
     audit_(s, 'LOGIN', 'users', user.id, '');
     return {
       token: s.token, user: { id: s.uid, username: s.username, name: s.name, role: s.role },
       perms: permsFor_(s.role), schema: schemaOut_(),
-      lookups: cached_('lk', APP.PUB_TTL, () => lookups_()),
-      dash: cached_('dash', APP.PUB_TTL, () => { const a = aggregate_(); return { totals: a.totals, brgy: a.brgy, stock: a.stock }; })
+      boot: peekLists_(s.role)
     };
   });
 }
@@ -218,7 +235,7 @@ function changePassword(token, oldPw, newPw) {
     newPw = String(newPw || '');
     if (newPw.length < 8) throw new Error('New password must be at least 8 characters.');
     const u = readAll_('users').filter(x => x.id === s.uid)[0];
-    if (!u || hash_(String(oldPw || ''), u.salt) !== u.hash) throw new Error('Current password is incorrect.');
+    if (!u || !checkPw_(String(oldPw || ''), u).ok) throw new Error('Current password is incorrect.');
     if (oldPw === newPw) throw new Error('New password must differ from the current one.');
     const salt = Utilities.getUuid();
     writeObj_('users', Object.assign({}, u, { salt: salt, hash: hash_(newPw, salt), updated_at: nowIso_(), updated_by: s.username }));
@@ -232,14 +249,49 @@ function changePassword(token, oldPw, newPw) {
 /* ---------- Generic CRUD ---------- */
 function lookups(token) { return api_(token, () => cached_('lk', APP.PUB_TTL, () => lookups_())); }
 
+function listRows_(entity) {
+  return cached_('ls_' + entity, APP.PUB_TTL, () =>
+    readAll_(entity).map(clean_).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))));
+}
+
+function peekLists_(role) {
+  const out = {};
+  const ok = Object.keys(ENTITIES).every(e => {
+    if (!(PERMS[e] && PERMS[e].r.indexOf(role) >= 0)) return true;
+    const v = cget_('v_' + cv_() + '_ls_' + e);
+    if (v === undefined) return false;
+    out[e] = v; return true;
+  });
+  return ok ? out : null;
+}
+
 function list(token, entity) {
+  return api_(token, s => { ent_(entity); need_(s, entity, 'r'); return listRows_(entity); });
+}
+
+/** One round-trip that returns every list the caller may read (lets the UI open each module instantly). */
+function bootstrap(token) {
   return api_(token, s => {
-    ent_(entity); need_(s, entity, 'r');
-    return cached_('ls_' + entity, APP.PUB_TTL, () =>
-      readAll_(entity).map(clean_).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-    );
+    const lists = {};
+    Object.keys(ENTITIES).forEach(e => { if (PERMS[e] && PERMS[e].r.indexOf(s.role) >= 0) lists[e] = listRows_(e); });
+    return { lists: lists, stamp: Date.now() };
   });
 }
+
+function ping() { return { ok: true, data: Date.now() }; }
+
+/** Keeps caches hot so visitors rarely hit a cold start. Run installTriggers() once. */
+function warm() {
+  try { Object.keys(ENTITIES).forEach(e => listRows_(e)); publicReport(); } catch (e) { console.error(e); }
+}
+
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'warm') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('warm').timeBased().everyMinutes(5).create();
+  Logger.log('Cache warm-up trigger installed (every 5 minutes).');
+}
+
+function clearCache() { bust_(); Object.keys(ENTITIES).forEach(evBump_); Logger.log('Caches cleared.'); }
 
 function save(token, entity, rec) {
   return api_(token, s => {
@@ -282,7 +334,7 @@ function remove(token, entity, id) {
       if ((entity === 'deliveries' || entity === 'returns') && stock_(row.item_id, id) < 0) throw new Error('Cannot delete: it would make warehouse stock negative.');
       if (entity === 'releases') {
         const left = sumBy_('releases', row.barangay_id, row.item_id, ['quantity'], id);
-        const dep = Math.max(sumBy_('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy_('returns', row.barangay_id, row.item_id, ['quantity']));
+        const dep = Math.max(sumBy_('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy_('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
         if (left < dep) throw new Error('Cannot delete: distribution/return records depend on this release.');
       }
       writeObj_(entity, Object.assign({}, row, { deleted: 'Y', updated_at: nowIso_(), updated_by: s.username }));
@@ -331,9 +383,9 @@ function reportData(token, from, to) {
     const inRange = d => (!from || d >= from) && (!to || d <= to);
     const nm = (m, id) => (m[id] || {}).name || '(removed)';
     const L = [];
-    readAll_('deliveries').forEach(r => L.push({ date: r.delivery_date, type: 'Supplier Delivery', ref: r.id, item: nm(im, r.item_id), barangay: '—', inQty: r.quantity, outQty: 0, by: r.received_by, note: r.dr_no }));
-    readAll_('releases').forEach(r => L.push({ date: r.release_date, type: 'Warehouse Release', ref: r.id, item: nm(im, r.item_id), barangay: nm(bm, r.barangay_id), inQty: 0, outQty: r.quantity, by: r.hauling_lead, note: r.vehicle }));
-    readAll_('returns').forEach(r => L.push({ date: r.return_date, type: 'Return to Warehouse', ref: r.id, item: nm(im, r.item_id), barangay: nm(bm, r.barangay_id), inQty: r.quantity, outQty: 0, by: r.received_by, note: r.condition }));
+    readAll_('deliveries').forEach(r => L.push({ date: r.delivery_date, type: 'Supplier Delivery', ref: r.id, item: nm(im, r.item_id), barangay: '—', inQty: r.quantity, outQty: 0, dmgQty: 0, by: r.received_by, note: r.dr_no }));
+    readAll_('releases').forEach(r => L.push({ date: r.release_date, type: 'Warehouse Release', ref: r.id, item: nm(im, r.item_id), barangay: nm(bm, r.barangay_id), inQty: 0, outQty: r.quantity, dmgQty: 0, by: r.hauling_lead, note: r.vehicle }));
+    readAll_('returns').forEach(r => L.push({ date: r.return_date, type: 'Return to Warehouse', ref: r.id, item: nm(im, r.item_id), barangay: nm(bm, r.barangay_id), inQty: r.quantity, outQty: 0, dmgQty: r.damaged_qty, by: r.received_by, note: r.damaged_qty ? 'Damaged ' + r.damaged_qty : '' }));
     return {
       generated: nowIso_(), by: s.name,
       rows: a.rows.filter(r => inRange(r.dist_date || r.schedule_date || r.delivery_date)),
@@ -346,11 +398,14 @@ function reportData(token, from, to) {
 function audit(token, limit) {
   return api_(token, s => {
     need_(s, 'audit', 'r');
-    const sh = sheet_('Audit'), lr = sh.getLastRow();
-    if (lr < 2) return [];
-    const n = Math.min(Math.max(+limit || 300, 1), 1000), start = Math.max(2, lr - n + 1);
-    return sh.getRange(start, 1, lr - start + 1, AUDIT_COLS.length).getValues()
-      .map(r => ({ time: String(r[0]), user: r[1], role: r[2], action: r[3], entity: r[4], record: r[5], details: r[6] })).reverse();
+    const n = Math.min(Math.max(+limit || 300, 1), 1000);
+    return cached_('audit_' + n, 30, () => {
+      const sh = sheet_('Audit'), lr = sh.getLastRow();
+      if (lr < 2) return [];
+      const start = Math.max(2, lr - n + 1);
+      return sh.getRange(start, 1, lr - start + 1, AUDIT_COLS.length).getValues()
+        .map(r => ({ time: String(r[0]), user: r[1], role: r[2], action: r[3], entity: r[4], record: r[5], details: r[6] })).reverse();
+    });
   });
 }
 
@@ -404,7 +459,7 @@ function rules_(entity, c, old, s) {
     const avail = stock_(c.item_id, id);
     if (c.quantity > avail) throw new Error('Insufficient warehouse stock. Available: ' + avail + '.');
     const others = sumBy_('releases', c.barangay_id, c.item_id, ['quantity'], id);
-    const used = Math.max(sumBy_('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy_('returns', c.barangay_id, c.item_id, ['quantity']));
+    const used = Math.max(sumBy_('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy_('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
     if (others + c.quantity < used) throw new Error('Quantity is lower than what was already distributed/returned for this barangay.');
   }
   if (entity === 'distributions') {
@@ -415,11 +470,18 @@ function rules_(entity, c, old, s) {
   }
   if (entity === 'returns') {
     const rel = sumBy_('releases', c.barangay_id, c.item_id, ['quantity']);
-    const ret = sumBy_('returns', c.barangay_id, c.item_id, ['quantity'], id);
-    if (ret + c.quantity > rel) throw new Error('Return exceeds the quantity released to this barangay (' + rel + '). Already returned: ' + ret + '.');
+    const ret = sumBy_('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty'], id), tot = c.quantity + c.damaged_qty;
+    if (tot < 1) throw new Error('Enter a returned quantity or a damaged quantity.');
+    if (ret + tot > rel) throw new Error('Return exceeds the quantity released to this barangay (' + rel + '). Already returned: ' + ret + '.');
+    if (stock_(c.item_id, id) + c.quantity < 0) throw new Error('This change would make warehouse stock negative.');
   }
 }
 
+/**
+ * Warehouse on-hand = supplier deliveries - warehouse releases + good returns ("Quantity Returned").
+ * Claimed goods are already inside "released", so they are never subtracted again.
+ * "Quantity Damaged" on a return is logged separately and never added back to usable stock.
+ */
 function stock_(itemId, excludeId) {
   const sum = (en, f) => readAll_(en).filter(r => r.item_id === itemId && r.id !== excludeId).reduce((t, r) => t + r[f], 0);
   return sum('deliveries', 'quantity') - sum('releases', 'quantity') + sum('returns', 'quantity');
@@ -436,13 +498,13 @@ function activeAdmins_(excludeId) {
 
 function aggregate_() {
   const bm = mapBy_(readAll_('barangays')), im = mapBy_(readAll_('items')), rows = {};
-  const delByItem = {}, relByItem = {}, retByItem = {}, brgyRows = {};
+  const delByItem = {}, relByItem = {}, retByItem = {}, dmgByItem = {}, brgyRows = {};
   const get = (b, i) => {
     const k = b + '|' + i;
     if (!rows[k]) {
       const B = bm[b] || {}, M = im[i] || {};
       rows[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '',
-        delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, returned: 0 };
+        delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, returned: 0, returned_dmg: 0 };
       (brgyRows[b] || (brgyRows[b] = [])).push(rows[k]);
     }
     return rows[k];
@@ -454,14 +516,15 @@ function aggregate_() {
   });
   readAll_('distributions').forEach(r => { const o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
   readAll_('returns').forEach(r => {
-    retByItem[r.item_id] = (retByItem[r.item_id] || 0) + r.quantity;
-    get(r.barangay_id, r.item_id).returned += r.quantity;
+    const o = get(r.barangay_id, r.item_id);
+    retByItem[r.item_id] = (retByItem[r.item_id] || 0) + r.quantity; o.returned += r.quantity;
+    dmgByItem[r.item_id] = (dmgByItem[r.item_id] || 0) + r.damaged_qty; o.returned_dmg += r.damaged_qty;
   });
   const list = Object.keys(rows).map(k => rows[k]).sort((a, b) => a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item));
 
   const stock = readAll_('items').map(m => {
-    const d = delByItem[m.id] || 0, rl = relByItem[m.id] || 0, rt = retByItem[m.id] || 0;
-    return { item: m.name, unit: m.unit, delivered: d, released: rl, returned: rt, onHand: d - rl + rt };
+    const d = delByItem[m.id] || 0, rl = relByItem[m.id] || 0, rt = retByItem[m.id] || 0, dm = dmgByItem[m.id] || 0;
+    return { item: m.name, unit: m.unit, delivered: d, released: rl, returned: rt, damaged: dm, onHand: d - rl + rt };
   });
   const keys = ['delivered', 'claimed', 'unclaimed', 'damaged', 'returned'];
   const brgy = readAll_('barangays').map(b => {
@@ -477,7 +540,7 @@ function aggregate_() {
 }
 
 /* ---------- Data access layer (Sheets) ---------- */
-let DB_ = null, SHEETS_ = {}, MEMO_ = {}, CV_ = null, COLS_ = {}, NUM_FLAGS_ = {};
+let DB_ = null, SHEETS_ = {}, MEMO_ = {}, CV_ = null, COLS_ = {}, NUM_FLAGS_ = {}, EV_ = {};
 
 function bound_() { try { return SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { return null; } }
 
@@ -535,9 +598,34 @@ function fmtDate_(d) {
   return Utilities.formatDate(d, APP.TZ, 'yyyy-MM-dd');
 }
 
-function readAll_(entity) {
-  if (MEMO_[entity]) return MEMO_[entity];
-  const E = ent_(entity), sh = sheet_(E.sheet), lr = sh.getLastRow(), cols = cols_(entity), out = [];
+/**
+ * One-time upgrade of the Returns sheet. The old model stored one record per condition
+ * (quantity + condition = Unclaimed/Damaged); the new model stores both quantities on one record.
+ * "Damaged" rows become quantity 0 / damaged_qty N, "Unclaimed" rows keep their quantity. Idempotent.
+ */
+function migrateReturns_(sh) {
+  if (!sh || sh.getLastRow() < 1) return false;
+  const cols = cols_('returns'), ci = cols.indexOf('damaged_qty'), qi = cols.indexOf('quantity'), width = cols.length;
+  if (String(sh.getRange(1, ci + 1).getValue()) !== 'condition') return false;
+  const lr = sh.getLastRow(), out = [cols.slice()];
+  if (lr >= 2) {
+    sh.getRange(2, 1, lr - 1, width).getValues().forEach(r => {
+      const row = r.slice(), q = Number(r[qi]) || 0, rawC = String(r[ci] == null ? '' : r[ci]).trim(), dmg = rawC === 'Damaged';
+      row[qi] = dmg ? 0 : q; row[ci] = dmg ? q : (/^\d+$/.test(rawC) ? +rawC : 0);
+      out.push(row);
+    });
+  }
+  sh.getRange(1, 1, out.length, width).setValues(out);   // header + data in one write so readers never see a mix
+  if (lr >= 2) sh.getRange(2, ci + 1, lr - 1, 1).setNumberFormat('0');
+  return true;
+}
+
+function migrateReturns() { const done = migrateReturns_(sheet_('Returns')); bust_(); Logger.log(done ? 'Returns sheet upgraded.' : 'Returns sheet already up to date.'); }
+
+function readSheet_(entity) {
+  const E = ent_(entity), sh = sheet_(E.sheet), cols = cols_(entity), out = [];
+  if (entity === 'returns' && migrateReturns_(sh)) bust_();
+  const lr = sh.getLastRow();
   if (lr >= 2) {
     const flags = numFlags_(entity), vals = sh.getRange(2, 1, lr - 1, cols.length).getValues();
     const clen = cols.length;
@@ -551,29 +639,34 @@ function readAll_(entity) {
       if (o.deleted !== 'Y') out.push(o);
     }
   }
-  MEMO_[entity] = out;
   return out;
 }
 
+/** Rows come from CacheService (fast) and fall back to the sheet; every write bumps the entity version. */
+function readAll_(entity) {
+  if (MEMO_[entity]) return MEMO_[entity];
+  ent_(entity);
+  const key = 'r_' + entity + '_' + ev_(entity);
+  let rows = cget_(key);
+  if (rows === undefined) { rows = readSheet_(entity); cput_(key, rows, APP.ROWS_TTL); }
+  MEMO_[entity] = rows;
+  return rows;
+}
+
 function appendObj_(entity, o) {
-  const cols = cols_(entity), sh = sheet_(ENTITIES[entity].sheet);
-  const row = cols.map(c => o[c] === undefined ? '' : o[c]);
-  const lr = sh.getLastRow();
-  if (lr >= sh.getMaxRows()) sh.insertRowAfter(lr);
-  sh.getRange(lr + 1, 1, 1, cols.length).setValues([row]);
-  MEMO_ = {};
+  const cols = cols_(entity);
+  sheet_(ENTITIES[entity].sheet).appendRow(cols.map(c => o[c] === undefined ? '' : o[c]));
+  MEMO_ = {}; evBump_(entity);
 }
 
 function writeObj_(entity, o) {
   const cols = cols_(entity);
   sheet_(ENTITIES[entity].sheet).getRange(o._row, 1, 1, cols.length).setValues([cols.map(c => o[c] === undefined ? '' : o[c])]);
-  MEMO_ = {};
+  MEMO_ = {}; evBump_(entity);
 }
 
 function audit_(s, action, entity, recordId, details) {
-  const sh = sheet_('Audit'), lr = sh.getLastRow();
-  if (lr >= sh.getMaxRows()) sh.insertRowAfter(lr);
-  sh.getRange(lr + 1, 1, 1, AUDIT_COLS.length).setValues([[nowIso_(), s.username, s.role, action, entity, recordId, String(details || '').slice(0, 900)]]);
+  sheet_('Audit').appendRow([nowIso_(), s.username, s.role, action, entity, recordId, String(details || '').slice(0, 900)]);
 }
 
 /* ---------- Helpers ---------- */
@@ -596,7 +689,7 @@ function auth_(token) {
   const s = JSON.parse(raw), rv = c.get('rv_' + s.uid);
   if (Date.now() - s.iat > APP.SESSION_MAX * 1000 || (rv && +rv > s.iat)) { c.remove('s_' + token); throw new Error('SESSION_EXPIRED'); }
   MEMO_ = {};
-  sessionPut_(s);
+  if (Date.now() - (s.t || 0) > 60000) { s.t = Date.now(); sessionPut_(s); }
   return s;
 }
 
@@ -605,26 +698,54 @@ function revoke_(uid) { CacheService.getScriptCache().put('rv_' + uid, String(Da
 function cv_() {
   if (CV_) return CV_;
   const c = CacheService.getScriptCache();
-  CV_ = c.get('cv');
-  if (!CV_) { CV_ = Utilities.getUuid().slice(0, 8); c.put('cv', CV_, 21600); }
+  CV_ = c.get('cv2');
+  if (!CV_) { CV_ = Utilities.getUuid().slice(0, 8); c.put('cv2', CV_, 21600); }
   return CV_;
 }
+const CH_ = 32000;
+function cput_(key, val, ttl) {
+  const s = JSON.stringify(val), n = Math.max(1, Math.ceil(s.length / CH_));
+  if (n > 40) return;
+  const o = {};
+  for (let i = 0; i < n; i++) o[key + '#' + i] = s.substr(i * CH_, CH_);
+  o[key + '#n'] = String(n);
+  try { CacheService.getScriptCache().putAll(o, ttl); } catch (e) { console.error(e); }
+}
+function cget_(key) {
+  const c = CacheService.getScriptCache(), m = c.get(key + '#n');
+  if (!m) return undefined;
+  const n = +m, ks = [];
+  for (let i = 0; i < n; i++) ks.push(key + '#' + i);
+  const all = c.getAll(ks);
+  let s = '';
+  for (let i = 0; i < n; i++) { const p = all[key + '#' + i]; if (p == null) return undefined; s += p; }
+  try { return JSON.parse(s); } catch (e) { return undefined; }
+}
 function cached_(key, ttl, fn) {
-  const c = CacheService.getScriptCache(), k = 'v_' + cv_() + '_' + key;
-  const hit = c.get(k);
-  if (hit) return JSON.parse(hit);
+  const k = 'v_' + cv_() + '_' + key, hit = cget_(k);
+  if (hit !== undefined) return hit;
   const val = fn();
-  try {
-    const s = JSON.stringify(val);
-    if (s.length < 95000) c.put(k, s, ttl);
-  } catch (e) {}
+  cput_(k, val, ttl);
   return val;
 }
 function bust_() {
   const c = CacheService.getScriptCache();
   CV_ = Utilities.getUuid().slice(0, 8);
-  c.put('cv', CV_, 21600);
+  c.put('cv2', CV_, 21600);
   c.remove(APP.PUB_KEY);
+}
+function ev_(entity) {
+  if (EV_[entity]) return EV_[entity];
+  const c = CacheService.getScriptCache();
+  let v = c.get('ev2_' + entity);
+  if (!v) { v = Utilities.getUuid().slice(0, 6); c.put('ev2_' + entity, v, 21600); }
+  EV_[entity] = v;
+  return v;
+}
+function evBump_(entity) {
+  const v = Utilities.getUuid().slice(0, 6);
+  EV_[entity] = v;
+  CacheService.getScriptCache().put('ev2_' + entity, v, 21600);
 }
 
 function need_(s, entity, op) {
@@ -671,7 +792,19 @@ function diff_(old, c) {
 }
 
 function hash_(pw, salt) {
+  let h = pw;
+  for (let i = 0; i < APP.HASH_ROUNDS; i++) h = Utilities.base64Encode(Utilities.computeHmacSha256Signature(h + ':' + i, salt));
+  return 'v2$' + h;
+}
+
+function hashV1_(pw, salt) {
   let h = salt + pw;
-  for (let i = 0; i < APP.HASH_ROUNDS; i++) h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt));
+  for (let i = 0; i < APP.HASH_ROUNDS_V1; i++) h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt));
   return h;
+}
+
+/** Verifies a password against either hash format. Legacy hashes pass once and are upgraded at login. */
+function checkPw_(pw, user) {
+  if (String(user.hash).indexOf('v2$') === 0) return { ok: hash_(pw, user.salt) === user.hash, legacy: false };
+  return { ok: hashV1_(pw, user.salt) === user.hash, legacy: true };
 }
