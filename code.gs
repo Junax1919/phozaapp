@@ -274,7 +274,11 @@ function bootstrap(token) {
   return api_(token, s => {
     const lists = {};
     Object.keys(ENTITIES).forEach(e => { if (PERMS[e] && PERMS[e].r.indexOf(s.role) >= 0) lists[e] = listRows_(e); });
-    return { lists: lists, stamp: Date.now() };
+    return {
+      lists: lists, stamp: Date.now(),
+      user: { id: s.uid, username: s.username, name: s.name, role: s.role },
+      perms: permsFor_(s.role), schema: schemaOut_()
+    };
   });
 }
 
