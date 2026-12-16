@@ -69,6 +69,7 @@ const ENTITIES = {
   users: { sheet: 'Users', label: 'User Accounts', one: 'User', prefix: 'USR', fields: [
     F('username', 'Username', 'text', true),
     F('full_name', 'Full Name', 'text', true),
+    F('email', 'Email Address', 'email', false, { appended: true }),
     F('role', 'Role', 'select', true, { opts: [ROLES.ADMIN, ROLES.IT, ROLES.WAREHOUSE, ROLES.DIST_LEAD] }),
     F('status', 'Status', 'select', true, { opts: ['Active', 'Inactive'], def: 'Active' }),
     F('password', 'Password', 'password', false)] }
@@ -470,6 +471,9 @@ function rules_(entity, c, old, s) {
     c.username = c.username.toLowerCase();
     if (!/^[a-z0-9._-]{3,30}$/.test(c.username)) throw new Error('Username: 3–30 characters (letters, numbers, . _ -).');
     if (dup('users', 'username', c.username)) throw new Error('Username is already taken.');
+    c.email = c.email.toLowerCase();
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw new Error('Enter a valid email address.');
+    if (c.email && dup('users', 'email', c.email)) throw new Error('That email address is already in use.');
     if ((c.role === RA || (old && old.role === RA)) && s.role !== RA) throw new Error('Only an Admin can create or modify Admin accounts.');
     if (old && old.id === s.uid && (c.role !== old.role || c.status !== 'Active')) throw new Error('You cannot change your own role or deactivate yourself.');
     if (old && old.role === RA && old.status === 'Active' && (c.role !== RA || c.status !== 'Active') && activeAdmins_(id) < 1) throw new Error('At least one active Admin is required.');
@@ -595,7 +599,9 @@ function ensureSheet_(ss, name, cols, textIdx) {
 function cols_(entity) {
   if (COLS_[entity]) return COLS_[entity];
   const E = ENTITIES[entity];
-  COLS_[entity] = ['id'].concat(E.fields.filter(f => f.type !== 'password').map(f => f.key), entity === 'users' ? ['salt', 'hash'] : [], SYS_COLS);
+  // Columns are positional: fields added after go-live ({ appended: true }) go last so existing rows stay aligned.
+  const stored = E.fields.filter(f => f.type !== 'password'), keys = list => list.map(f => f.key);
+  COLS_[entity] = ['id'].concat(keys(stored.filter(f => !f.appended)), entity === 'users' ? ['salt', 'hash'] : [], SYS_COLS, keys(stored.filter(f => f.appended)));
   return COLS_[entity];
 }
 
@@ -641,9 +647,24 @@ function migrateReturns_(sh) {
 
 function migrateReturns() { const done = migrateReturns_(sheet_('Returns')); bust_(); Logger.log(done ? 'Returns sheet upgraded.' : 'Returns sheet already up to date.'); }
 
+/* Adds headers for appended columns on sheets created before those fields existed. Idempotent. */
+function ensureAppended_(sh, entity) {
+  const cols = cols_(entity);
+  ENTITIES[entity].fields.filter(f => f.appended).forEach(f => {
+    const col = cols.indexOf(f.key) + 1;
+    if (sh.getMaxColumns() < col) sh.insertColumnsAfter(sh.getMaxColumns(), col - sh.getMaxColumns());
+    const cell = sh.getRange(1, col), header = String(cell.getValue());
+    if (header === f.key) return;
+    if (header) throw new Error('Sheet "' + sh.getName() + '": column ' + col + ' is already in use. Move "' + header + '" further right.');
+    sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat('@');
+    cell.setValue(f.key).setFontWeight('bold').setBackground('#14532d').setFontColor('#ffffff');
+  });
+}
+
 function readSheet_(entity) {
   const E = ent_(entity), sh = sheet_(E.sheet), cols = cols_(entity), out = [];
   if (entity === 'returns' && migrateReturns_(sh)) bust_();
+  ensureAppended_(sh, entity);
   const lr = sh.getLastRow();
   if (lr >= 2) {
     const flags = numFlags_(entity), vals = sh.getRange(2, 1, lr - 1, cols.length).getValues();

@@ -708,6 +708,9 @@ function crules(e, c, old) {
     c.username = c.username.toLowerCase();
     if (!/^[a-z0-9._-]{3,30}$/.test(c.username)) throw verr('Username: 3–30 characters (letters, numbers, . _ -).', 'username');
     if (dupe('users', 'username', c.username, id)) throw verr('Username is already taken.', 'username');
+    c.email = (c.email || '').toLowerCase();
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw verr('Enter a valid email address.', 'email');
+    if (c.email && dupe('users', 'email', c.email, id)) throw verr('That email address is already in use.', 'email');
     if ((c.role === 'Admin' || (old && old.role === 'Admin')) && me.role !== 'Admin') throw verr('Only an Admin can create or modify Admin accounts.', 'role');
     if (old && old.id === me.id && (c.role !== old.role || c.status !== 'Active')) throw verr('You cannot change your own role or deactivate yourself.', 'role');
     if (old && old.role === 'Admin' && old.status === 'Active' && (c.role !== 'Admin' || c.status !== 'Active') && activeAdmins(id) < 1) throw verr('At least one active Admin is required.', 'role');
@@ -1239,7 +1242,7 @@ function fieldHtml(f, row, draft) {
     c = '<select class="fld" id="' + id + '"><option value="">— Select —</option>' + o.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select>';
   } else if (f.type === 'textarea') c = '<textarea class="fld" id="' + id + '" rows="2" maxlength="500">' + esc(v) + '</textarea>';
   else if (f.type === 'password') c = pwWrap('<input class="input-ctrl" type="password" id="' + id + '" autocomplete="new-password" placeholder="' + (row ? 'Leave blank to keep current' : 'Minimum 8 characters') + '" value="' + esc(draft && draft.password || '') + '">');
-  else c = '<input class="fld" id="' + id + '" type="' + (f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text') + '" value="' + esc(v) + '"' + (f.type === 'number' ? ' min="' + (f.min || 0) + '" step="1" inputmode="numeric"' : ' autocomplete="off"') + '>';
+  else c = '<input class="fld" id="' + id + '" type="' + (f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'email' ? 'email' : 'text') + '" value="' + esc(v) + '"' + (f.type === 'number' ? ' min="' + (f.min || 0) + '" step="1" inputmode="numeric"' : ' autocomplete="off"') + '>';
   return '<div class="fg' + (f.type === 'textarea' ? ' full' : '') + '">' + lab + c + (f.hint ? '<small class="fhint">' + esc(f.hint) + '</small>' : '') + '</div>';
 }
 function openForm(e, id, draft, err) {
