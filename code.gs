@@ -91,11 +91,18 @@ const PERMS = {
 };
 
 /* ---------- Web app entry (thin) ---------- */
-function doGet() {
+function doGet(e) {
   const out = HtmlService.createHtmlOutputFromFile('index')
     .setTitle('Pamaskong Handog 2026 | City of Ozamiz')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  const q = (e && e.parameter) || {};
+  if (q.state && (q.code || q.error)) {   // returning from Google sign-in
+    let res;
+    try { res = googleCallback_(q); }
+    catch (err) { console.error(err); res = { error: 'Google sign-in failed. Please try again.' }; }
+    out.append('<script>window.__PH_GOOGLE__=' + JSON.stringify(res).replace(/</g, '\\u003c') + ';</script>');
+  }
   try {
     const r = publicReport();
     if (r && r.ok) out.append('<script>window.__PH_BOOT__=' + JSON.stringify(r.data).replace(/</g, '\\u003c') + ';</script>');
@@ -118,7 +125,9 @@ const POST_API = {
   reportData: reportData,
   audit: audit,
   bootstrap: bootstrap,
-  ping: ping
+  ping: ping,
+  googleClientId: googleClientId,
+  googleTokenLogin: googleTokenLogin
 };
 
 function doPost(e) {
@@ -200,6 +209,112 @@ function publicReport() {
 }
 
 /* ---------- Auth ---------- */
+function startSession_(user, via) {
+  const userRole = user.role === 'Coordinator' ? RD : user.role;
+  const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: userRole, iat: Date.now(), t: Date.now() };
+  sessionPut_(s);
+  audit_(s, 'LOGIN', 'users', user.id, via);
+  return {
+    token: s.token, user: { id: s.uid, username: s.username, name: s.name, role: s.role },
+    perms: permsFor_(s.role), schema: schemaOut_(),
+    lookups: cached_('lk', APP.PUB_TTL, () => lookups_()),
+    boot: peekLists_(s.role)
+  };
+}
+
+/* ---------- Google sign-in (OAuth 2.0 authorization code flow) ----------
+ * Script Properties: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI (the /exec URL).
+ * Only an Active account whose Email Address matches the Google account can sign in. */
+function googleConfig_() {
+  const p = PropertiesService.getScriptProperties();
+  const c = { id: p.getProperty('GOOGLE_CLIENT_ID'), secret: p.getProperty('GOOGLE_CLIENT_SECRET'), redirect: p.getProperty('GOOGLE_REDIRECT_URI') };
+  return c.id && c.secret && c.redirect ? c : null;
+}
+
+/* Run once from the editor to grant the external-request permission. */
+function googleSignInSetup() {
+  UrlFetchApp.fetch('https://accounts.google.com/.well-known/openid-configuration');
+  Logger.log(googleConfig_() ? 'Google sign-in is configured.' : 'Add the three GOOGLE_* Script Properties.');
+}
+
+function digest_(v) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, v)); }
+
+/* nonce ties the sign-in to the browser that started it */
+function googleAuthUrl(nonce) {
+  return wrap_(() => {
+    const cfg = googleConfig_();
+    if (!cfg || !/^[a-f0-9]{64}$/.test(String(nonce))) return { url: '' };
+    const state = Utilities.getUuid();
+    CacheService.getScriptCache().put('gs_' + state, digest_(nonce), 600);
+    const q = { client_id: cfg.id, redirect_uri: cfg.redirect, response_type: 'code', scope: 'openid email', state: state, prompt: 'select_account' };
+    return { url: 'https://accounts.google.com/o/oauth2/v2/auth?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&') };
+  });
+}
+
+/* Checks ID token claims and finds the matching Active account. */
+function googleUser_(t, clientId) {
+  const email = String(t.email || '').toLowerCase();
+  const valid = ['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) >= 0 && t.aud === clientId &&
+    t.exp * 1000 > Date.now() && String(t.email_verified) === 'true' && (/@gmail\.com$/.test(email) || !!t.hd);
+  if (!valid) return { error: 'Use a Gmail or Google Workspace account.' };
+  const user = readAll_('users').filter(u => String(u.email || '').toLowerCase() === email && u.status === 'Active')[0];
+  if (user) return { user: user };
+  audit_({ username: '-', role: '-' }, 'LOGIN_FAILED', 'users', '', 'Google account not linked to an active user');
+  return { error: 'No active staff account is linked to this Google account.' };
+}
+
+/* ---- Google button for the externally hosted frontend (only GOOGLE_CLIENT_ID is needed) ---- */
+function googleClientId() {
+  return wrap_(() => ({ id: PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID') || '' }));
+}
+
+function googleTokenLogin(idToken) {
+  return wrap_(() => {
+    const clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+    // Google validates the signature and expiry; the claims are checked in googleUser_.
+    const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(idToken || '')), { muteHttpExceptions: true });
+    if (!clientId || res.getResponseCode() !== 200) throw new Error('Google sign-in failed. Please try again.');
+    const found = googleUser_(JSON.parse(res.getContentText()), clientId);
+    if (found.error) throw new Error(found.error);
+    return startSession_(found.user, 'Google sign-in');
+  });
+}
+
+function googleCallback_(q) {
+  const c = CacheService.getScriptCache(), cfg = googleConfig_(), bound = c.get('gs_' + q.state);
+  c.remove('gs_' + q.state);
+  if (!cfg || !bound) return { error: 'The Google sign-in request expired. Please try again.' };
+  if (q.error) return { error: 'Google sign-in was cancelled.' };
+
+  const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
+    method: 'post', muteHttpExceptions: true,
+    payload: { code: q.code, client_id: cfg.id, client_secret: cfg.secret, redirect_uri: cfg.redirect, grant_type: 'authorization_code' }
+  });
+  if (res.getResponseCode() !== 200) throw new Error('Token exchange failed: ' + res.getContentText());
+
+  // The ID token comes straight from Google over HTTPS; its claims are still checked.
+  let part = JSON.parse(res.getContentText()).id_token.split('.')[1];
+  while (part.length % 4) part += '=';
+  const t = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString());
+  const found = googleUser_(t, cfg.id);
+  if (found.error) return found;
+  const user = found.user;
+  const ticket = Utilities.getUuid();
+  c.put('gt_' + ticket, JSON.stringify({ uid: user.id, n: bound }), 300);
+  return { ticket: ticket };
+}
+
+/* Exchanges the one-time ticket for a session, only from the browser that started the sign-in. */
+function googleLogin(ticket, nonce) {
+  return wrap_(() => {
+    const c = CacheService.getScriptCache(), raw = c.get('gt_' + ticket);
+    c.remove('gt_' + ticket);
+    const t = raw ? JSON.parse(raw) : null;
+    const user = t && t.n === digest_(String(nonce)) && readAll_('users').filter(u => u.id === t.uid && u.status === 'Active')[0];
+    if (!user) throw new Error('Google sign-in could not be completed. Please try again.');
+    return startSession_(user, 'Google sign-in');
+  });
+}
 function login(username, password) {
   return wrap_(() => {
     const u = String(username || '').trim().toLowerCase(), pw = String(password || ''), c = CacheService.getScriptCache(), fk = 'lf_' + u;
@@ -218,16 +333,7 @@ function login(username, password) {
         locked_(() => { const salt = Utilities.getUuid(); writeObj_('users', Object.assign({}, user, { salt: salt, hash: hash_(pw, salt) })); });
       } catch (e) { console.error(e); }
     }
-    const userRole = user.role === 'Coordinator' ? RD : user.role;
-    const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: userRole, iat: Date.now(), t: Date.now() };
-    sessionPut_(s);
-    audit_(s, 'LOGIN', 'users', user.id, '');
-    return {
-      token: s.token, user: { id: s.uid, username: s.username, name: s.name, role: s.role },
-      perms: permsFor_(s.role), schema: schemaOut_(),
-      lookups: cached_('lk', APP.PUB_TTL, () => lookups_()),
-      boot: peekLists_(s.role)
-    };
+    return startSession_(user, '');
   });
 }
 

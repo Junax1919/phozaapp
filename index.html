@@ -384,6 +384,8 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
       <div class="fg"><label for="lgP">Password</label><div class="input-group pw-wrap"><input class="input-ctrl" id="lgP" type="password" autocomplete="current-password" placeholder="Enter your password" required><button type="button" class="pw-tog" aria-label="Show password" aria-pressed="false"></button></div></div>
       <p class="err" id="lgErr" role="alert"></p>
       <button class="btn pri" id="lgBtn" style="width:100%">Sign in</button>
+      <a class="btn" id="lgG" target="_top" style="width:100%;text-decoration:none" hidden>Sign in with Google</a>
+      <div id="lgGis" style="display:flex;justify-content:center" hidden></div>
     </form>
     <div class="sep" style="margin:var(--s4) 0"></div>
     <button class="btn ghost" id="lgBack" style="width:100%"></button>
@@ -985,6 +987,14 @@ document.addEventListener('click', function (ev) {
 });
 document.addEventListener('input', function (ev) { if (ev.target.matches('[aria-invalid]')) setInvalid(ev.target, false); });
 document.addEventListener('change', function (ev) { if (ev.target.matches('[aria-invalid]')) setInvalid(ev.target, false); });
+function onSignedIn(d) {
+  S.token = d.token; S.user = d.user; S.perms = d.perms; S.schema = d.schema;
+  DB.lists = {}; DB.dash = null; DB.ready = false; DB.loading = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0;
+  if (d.lookups) { S.lk = d.lookups; rebuildLk(); }
+  if (d.boot) { setLists(d.boot); prefetchAudit(); }
+  saveSes();
+  $('#lgP').value = ''; resetPwToggles($('#lgForm')); startApp();
+}
 $('#lgForm').addEventListener('submit', function (ev) {
   ev.preventDefault();
   var b = $('#lgBtn'); if (b.disabled) return;
@@ -993,12 +1003,7 @@ $('#lgForm').addEventListener('submit', function (ev) {
   if (!u || !p) { $('#lgErr').textContent = 'Enter your username and password.'; return; }
   setBusy(b, true, 'Signing in…'); $('#lgErr').textContent = '';
   api('login', u, p).then(function (d) {
-    S.token = d.token; S.user = d.user; S.perms = d.perms; S.schema = d.schema;
-    DB.lists = {}; DB.dash = null; DB.ready = false; DB.loading = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0;
-    if (d.lookups) { S.lk = d.lookups; rebuildLk(); }
-    if (d.boot) { setLists(d.boot); prefetchAudit(); }
-    saveSes();
-    pEl.value = ''; resetPwToggles($('#lgForm')); startApp();
+    onSignedIn(d);
   }).catch(function (e) { $('#lgErr').textContent = e.message; })
     .then(function () { setBusy(b, false); });
 });
@@ -1439,7 +1444,65 @@ window.addEventListener('beforeprint', function () { S.printing = true; redrawPr
 window.addEventListener('afterprint', function () { S.printing = false; redrawPrint(); });
 window.addEventListener('beforeunload', function (e) { if (pendingW > 0) { e.preventDefault(); e.returnValue = ''; } });
 
-if (!resumeSession()) loadPub();
+/* Google sign-in: available only when served by Apps Script and configured on the server */
+var GN_KEY = 'ph26_gn';
+function gNonce() {
+  var v = localStorage.getItem(GN_KEY);
+  if (!v) {
+    v = [].map.call(crypto.getRandomValues(new Uint8Array(32)), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    localStorage.setItem(GN_KEY, v);
+  }
+  return v;
+}
+function prepGoogle() {
+  var a = $('#lgG');
+  if ($('#vLogin').hidden || !(window.google && google.script && google.script.run)) return;
+  try {
+    api('googleAuthUrl', gNonce()).then(function (d) { a.hidden = !d.url; if (d.url) a.href = d.url; }).catch(noop);
+  } catch (e) { a.hidden = true; }
+}
+function finishGoogle(g) {
+  try { google.script.history.replace(null, {}, ''); } catch (e) {}   // drop ?code=… from the address bar
+  clearSes(); show('vLogin');
+  if (g.error) { $('#lgErr').textContent = g.error; loadPub(); return; }
+  var b = $('#lgBtn'), nonce = '';
+  try { nonce = localStorage.getItem(GN_KEY) || ''; localStorage.removeItem(GN_KEY); } catch (e) {}
+  setBusy(b, true, 'Signing in…');
+  api('googleLogin', g.ticket, nonce).then(onSignedIn)
+    .catch(function (e) { $('#lgErr').textContent = e.message; loadPub(); prepGoogle(); })
+    .then(function () { setBusy(b, false); });
+}
+/* Externally hosted copy (e.g. Cloudflare Pages): Google Identity Services button */
+var gisStarted = false;
+function prepGis() {
+  if (gisStarted || $('#vLogin').hidden || (window.google && google.script && google.script.run)) return;
+  gisStarted = true;
+  api('googleClientId').then(function (d) {
+    if (!d.id) return;
+    var js = document.createElement('script');
+    js.src = 'https://accounts.google.com/gsi/client';
+    js.onload = function () {
+      var box = $('#lgGis'); box.hidden = false;
+      google.accounts.id.initialize({ client_id: d.id, callback: onGisCredential });
+      google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', text: 'signin_with', width: Math.min(400, box.offsetWidth || 300) });
+    };
+    js.onerror = function () { gisStarted = false; js.remove(); };
+    document.head.appendChild(js);
+  }).catch(function () { gisStarted = false; });
+}
+function onGisCredential(res) {
+  var b = $('#lgBtn'); if (b.disabled) return;
+  setBusy(b, true, 'Signing in…'); $('#lgErr').textContent = '';
+  api('googleTokenLogin', res.credential).then(onSignedIn)
+    .catch(function (e) { $('#lgErr').textContent = e.message; })
+    .then(function () { setBusy(b, false); });
+}
+new MutationObserver(prepGis).observe($('#vLogin'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(prepGoogle).observe($('#vLogin'), { attributes: true, attributeFilter: ['hidden'] });
+setInterval(prepGoogle, 480000);   // the request link expires after 10 minutes
+
+if (window.__PH_GOOGLE__) finishGoogle(window.__PH_GOOGLE__);
+else if (!resumeSession()) loadPub();
 });
 </script>
 </body>
