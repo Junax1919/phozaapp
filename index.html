@@ -208,7 +208,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .pager .pg-sz{width:auto;height:30px;padding:0 24px 0 8px;font-size:12.5px;border-radius:6px}
 .pager .pg-acts{display:flex;align-items:center;gap:6px}
 .bar{height:8px;border-radius:9999px;background:var(--sec);overflow:hidden;min-width:84px}
-.bar i{display:block;height:100%;background:var(--pri);border-radius:9999px;transition:width .25s ease}
+.bar i{display:block;height:100%;background:var(--pri);border-radius:9999px;transition:width .25s ease}.prog{display:flex;align-items:center;gap:8px;min-width:128px;flex:0 1 200px}.prog .bar{flex:1}.prog span{min-width:4ch;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
 .two{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);gap:var(--s4);margin-top:var(--s4);align-items:start}
 .two .tw{max-height:540px;overflow:auto}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px}.full{grid-column:1/-1}
@@ -230,8 +230,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .tst.err{border-color:var(--bad-b);background:var(--bad1);color:var(--bad)}.tst.err .ic{color:var(--bad)}
 @keyframes tstIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .overlay{display:none}.print-head{display:none;text-align:center;margin-bottom:var(--s4)}
-.rpt{padding:24px}.rpt .rh{text-align:center;margin-bottom:var(--s5)}.rpt .rh small{display:block;color:var(--mut)}.rpt h3{border:0;padding:0;font-size:18px;font-weight:700;margin-top:var(--s2)}
-.sig{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s6);margin-top:52px}.sig div{border-top:1px solid var(--fg);padding-top:6px;text-align:center;font-size:12px}
+.rpt{padding:24px}.rpt .rh{text-align:center;margin-bottom:var(--s5);color:var(--fg);line-height:1.5}.rpt .rh>*{display:block;margin:0;padding:0;border:0}.rh .rh-rep{font-size:9pt;font-weight:400}.rh .rh-city{font-size:12pt;font-weight:700}.rh .rh-prog{font-size:14pt;font-weight:700}.rpt .rh .rh-title{font-size:12pt;font-weight:700;text-transform:uppercase;margin-top:1.5em}
 /* Mobile & Tablet */
 @media(max-width:900px){
   .app,.app.col{grid-template-columns:1fr}
@@ -261,7 +260,6 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
   .pager{padding:12px 16px}
   .ph .acts{width:100%}.ph .acts .btn{flex:1}
   .mf .btn{flex:1}
-  .sig{grid-template-columns:1fr;gap:28px;margin-top:32px}
   .fld,.input-ctrl{font-size:16px}
   .input-group,.fld{height:40px}
   #toast{left:16px;right:16px;bottom:16px;max-width:none}
@@ -270,7 +268,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
   body{background:#fff}.site-nav,.sidebar,.topbar,.no-print,#toast,.overlay,.pager{display:none!important}
   .app{display:block}.content{padding:0;max-width:none}.card{box-shadow:none;border:0}.print-head{display:block}
   table{font-size:11px}th{position:static;background:#f4f4f5!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .sig{grid-template-columns:repeat(3,1fr);page-break-inside:avoid}@page{margin:14mm}
+  @page{margin:14mm}
 }
 /* ---- v2: aligned topbar, responsive tables, pending rows, lively landing ---- */
 .topbar{display:block;position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
@@ -1126,13 +1124,13 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') clos
 function drawDashTables(d) {
   var bRes = pgSlice(d.brgy, S.dashPg.brgy);
   $('#dBrgyBody').innerHTML = bRes.total ? bRes.slice.map(function (b) {
-    var p = b.delivered ? Math.round(b.claimed / b.delivered * 100) : 0;
-    return '<tr><td data-l="Barangay"><b>' + esc(b.name) + '</b></td><td data-l="Schedule">' + fd(b.schedule_date) + '</td><td data-l="Status">' + badge(b.status) + '</td><td data-l="Delivered" class="num">' + n(b.delivered) + '</td><td data-l="Claimed" class="num">' + n(b.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(b.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(b.damaged) + '</td><td data-l="Claim rate"><div class="bar"><i style="width:' + p + '%"></i></div></td></tr>';
+    var p = b.delivered ? Math.min(100, Math.round(b.claimed / b.delivered * 100)) : 0;
+    return '<tr><td data-l="Barangay"><b>' + esc(b.name) + '</b></td><td data-l="Schedule">' + fd(b.schedule_date) + '</td><td data-l="Status">' + badge(b.status) + '</td><td data-l="Delivered" class="num">' + n(b.delivered) + '</td><td data-l="Claimed" class="num">' + n(b.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(b.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(b.damaged) + '</td><td data-l="Claim rate"><div class="prog"><div class="bar" role="progressbar" aria-label="Claim rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + p + '"><i style="width:' + p + '%"></i></div><span>' + p + '%</span></div></td></tr>';
   }).join('') : '<tr><td colspan="8">' + emptyHtml('home', 'No barangays yet', 'Add barangays under Master Data to track distribution.') + '</td></tr>';
   renderPager($('#dBrgyPager'), S.dashPg.brgy, bRes, function () { drawDashTables(d); });
   var sRes = pgSlice(d.stock, S.dashPg.stock);
   $('#dStockBody').innerHTML = sRes.total ? sRes.slice.map(function (s) {
-    return '<tr><td data-l="Item"><b>' + esc(s.item) + '</b><br><small class="mut">' + esc(s.unit) + '</small></td><td data-l="In" class="num">' + n(s.delivered) + '</td><td data-l="Out" class="num">' + n(s.released) + '</td><td data-l="Return" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
+    return '<tr><td data-l="Item"><b>' + esc(s.item) + '</b><br><small class="mut">' + esc(s.unit) + '</small></td><td data-l="Delivered" class="num">' + n(s.delivered) + '</td><td data-l="Out" class="num">' + n(s.released) + '</td><td data-l="Return" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
   }).join('') : '<tr><td colspan="6">' + emptyHtml('layers', 'No items yet', 'Add items under Master Data.') + '</td></tr>';
   renderPager($('#dStockPager'), S.dashPg.stock, sRes, function () { drawDashTables(d); });
 }
@@ -1151,7 +1149,7 @@ function drawDash(d) {
     '<div class="kpis">' + K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + n(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('') + '</div>' +
     '<div class="card" style="margin-top:var(--s4)"><div class="card-c"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:14px">Overall claim rate</b><span class="mut" style="font-size:13px">' + n(t.claimed) + ' of ' + n(t.released) + ' released packs claimed · ' + t.brgyDone + ' of ' + t.brgyTotal + ' barangays completed</span></div><div class="bar" style="margin-top:10px;height:10px"><i style="width:' + pct + '%"></i></div><small class="mut" style="display:block;margin-top:6px">' + pct + '% claimed</small></div></div>' +
     '<div class="two"><div class="card"><div class="card-h"><div><h3 class="card-t">Barangay Distribution Progress</h3><p class="card-d">Schedule, release totals, and distribution claim rate</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Schedule</th><th>Status</th><th class="num">Delivered</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th>Claim rate</th></tr></thead><tbody id="dBrgyBody"></tbody></table></div><div class="pager" id="dBrgyPager" hidden></div></div>' +
-    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = In − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Item</th><th class="num">In</th><th class="num">Out</th><th class="num">Return</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
+    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = Delivered − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Item</th><th class="num">Delivered</th><th class="num">Out</th><th class="num">Return</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
   drawDashTables(d);
   $('#dRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
 }
@@ -1305,38 +1303,44 @@ function openBulk() {
 /* ---------------- Reports (printable) ---------------- */
 function renderReports() {
   $('#content').innerHTML = head('Reports', 'Generate and print official summaries instantly from live data.', '<button class="btn pri" id="rPrint" disabled>' + ic('print', 'inline-start') + 'Print report</button>') +
-    '<div class="card no-print"><div class="tools"><div class="t-col"><label for="rType">Report</label><select class="fld" id="rType"><option value="dist">Distribution Summary by Barangay</option><option value="ledger">Warehouse Stock &amp; Movement Ledger</option></select></div><div class="t-col"><label for="rFrom">From</label><input class="fld" type="date" id="rFrom"></div><div class="t-col"><label for="rTo">To</label><input class="fld" type="date" id="rTo"></div><button class="btn pri" id="rGo">Generate</button></div></div><div class="card" id="rOut" style="margin-top:var(--s4)">' + emptyHtml('file', 'No report generated', 'Choose a report and a period, then click Generate.') + '</div>';
+    '<div class="card no-print"><div class="tools"><div class="t-col"><label for="rType">Report</label><select class="fld" id="rType"><option value="dist">Distribution Summary Report</option><option value="ledger">Warehouse Stock &amp; Movement Ledger</option></select></div><div class="t-col"><label for="rItem">Goods / Item</label><select class="fld" id="rItem"><option value="">All items</option>' + (S.lk.items || []).map(function (i) { return '<option value="' + esc(i.name) + '">' + esc(i.name) + '</option>'; }).join('') + '</select></div><div class="t-col"><label for="rFrom">From</label><input class="fld" type="date" id="rFrom"></div><div class="t-col"><label for="rTo">To</label><input class="fld" type="date" id="rTo"></div><button class="btn pri" id="rGo">Generate</button></div></div><div class="card" id="rOut" style="margin-top:var(--s4)">' + emptyHtml('file', 'No report generated', 'Choose a report and a period, then click Generate.') + '</div>';
   S.rep = null;
   $('#rPrint').onclick = function () { window.print(); };
   $('#rGo').onclick = function () {
-    var b = this, f = $('#rFrom').value, t = $('#rTo').value, type = $('#rType').value;
+    var b = this, f = $('#rFrom').value, t = $('#rTo').value, type = $('#rType').value, item = $('#rItem').value;
     if (f && t && f > t) { toast('“From” must not be after “To”.', 'err'); return; }
     S.rptPg.d.page = S.rptPg.s.page = S.rptPg.l.page = 1;
     if (canLocalAgg()) {
-      S.rep = { type: type, f: f, t: t, d: reportLocal(f, t) };
+      S.rep = { type: type, f: f, t: t, item: item, d: byItem(reportLocal(f, t), item) };
       paintRep(); $('#rPrint').disabled = false;
       return;
     }
     setBusy(b, true, 'Generating…'); $('#rOut').innerHTML = SKEL; $('#rPrint').disabled = true;
     api('reportData', S.token, f, t).then(function (d) {
-      S.rep = { type: type, f: f, t: t, d: d };
+      S.rep = { type: type, f: f, t: t, item: item, d: byItem(d, item) };
       paintRep(); $('#rPrint').disabled = false;
     }).catch(fail).then(function () { setBusy(b, false); });
   };
+}
+/* item names are unique (enforced on save), so they identify rows in every report dataset */
+function byItem(d, item) {
+  if (!item) return d;
+  function match(x) { return x.item === item; }
+  return Object.assign({}, d, { rows: d.rows.filter(match), stock: d.stock.filter(match), ledger: d.ledger.filter(match) });
 }
 function paintRep() {
   var R = S.rep; if (!R || !$('#rOut')) return;
   if (R.type === 'dist') { $('#rOut').innerHTML = rptDist(R.d, R.f, R.t); drawRptDist(); }
   else { $('#rOut').innerHTML = rptLedger(R.d, R.f, R.t); drawRptStock(); drawRptLedger(); }
 }
-function rptHead(title, f, t, d) {
-  return '<div class="rh"><small>Republic of the Philippines · Province of Misamis Occidental</small><b>City Government of Ozamiz</b><small>General Services Office</small><h3>' + esc(title) + '</h3><small>Pamaskong Handog 2026 · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + '</small></div>';
+function rptHead(title) {
+  return '<div class="rh"><p class="rh-rep">Republic of the Philippines</p><p class="rh-city">City Government of Ozamiz</p><p class="rh-prog">PAMASKONG HANDOG 2026</p><h3 class="rh-title">' + esc(title) + '</h3></div>';
 }
-function rptFoot(d) {
-  return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p><div class="sig"><div>Prepared by<br><b>' + esc(d.by) + '</b></div><div>Checked by<br>GSO Head</div><div>Approved by<br>City Mayor / Authorized Official</div></div>';
+function rptFoot(d, f, t) {
+  return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Goods / Item: ' + esc(S.rep.item || 'All items') + ' · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + ' · Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p>';
 }
 function rptDist(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Distribution Summary by Barangay', f, t) + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Returned</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d) + '</div>';
+  return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Returned</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptDist() {
   var d = S.rep.d, res = pgSlice(d.rows, S.rptPg.d), T = { de: 0, cl: 0, un: 0, dm: 0, re: 0 };
@@ -1348,8 +1352,8 @@ function drawRptDist() {
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
 function rptLedger(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger', f, t) + '<b>Current stock (all dates)</b><div class="tw"><table class="rt"><thead><tr><th>Item</th><th>Unit</th><th class="num">Delivered</th><th class="num">Released</th><th class="num">Returned</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
-    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="rt"><thead><tr><th>Date</th><th>Type</th><th>Ref</th><th>Item</th><th>Barangay</th><th class="num">In</th><th class="num">Out</th><th class="num">Damaged</th><th>Handled by</th></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d) + '</div>';
+  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger') + '<b>Current stock (all dates)</b><div class="tw"><table class="rt"><thead><tr><th>Item</th><th>Unit</th><th class="num">Delivered</th><th class="num">Released</th><th class="num">Returned</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
+    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="rt"><thead><tr><th>Date</th><th>Type</th><th>Ref</th><th>Item</th><th>Barangay</th><th class="num">In</th><th class="num">Out</th><th class="num">Damaged</th><th>Handled by</th></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptStock() {
   var d = S.rep.d, res = pgSlice(d.stock, S.rptPg.s);
