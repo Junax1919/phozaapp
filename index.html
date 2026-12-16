@@ -501,7 +501,8 @@ function fd(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? MO
 function ft(s) { return esc(String(s || '').replace('T', ' ')); }
 function n(x) { return Number(x || 0).toLocaleString('en-US'); }
 var BADGE = { Active: 'ok', Completed: 'ok', 'Unloaded at Barangay': 'ok', Distributing: 'warn', Unclaimed: 'warn', Hauled: 'info', Released: 'info', Scheduled: 'mut', Inactive: 'bad', Damaged: 'bad',
-  CREATE: 'ok', BULK_CREATE: 'ok', UPDATE: 'info', DELETE: 'bad', LOGIN: 'mut', LOGOUT: 'mut', LOGIN_FAILED: 'bad', PASSWORD_CHANGE: 'warn', SETUP: 'mut', Admin: 'bad', IT: 'info', Coordinator: 'ok' };
+  CREATE: 'ok', BULK_CREATE: 'ok', UPDATE: 'info', DELETE: 'bad', LOGIN: 'mut', LOGOUT: 'mut', LOGIN_FAILED: 'bad', PASSWORD_CHANGE: 'warn', SETUP: 'mut',
+  Admin: 'bad', IT: 'info', 'Warehouse Staff': 'warn', 'Distribution Leader': 'ok', Coordinator: 'ok' };
 function badge(v) { return v ? '<span class="badge b-' + (BADGE[v] || 'mut') + '">' + esc(v) + '</span>' : '—'; }
 function toast(m, t) { var d = document.createElement('div'); d.className = 'tst' + (t === 'err' ? ' err' : ''); d.innerHTML = ic(t === 'err' ? 'alert' : 'check') + '<span>' + esc(m) + '</span>'; $('#toast').appendChild(d); setTimeout(function () { d.remove(); }, 4200); }
 
@@ -512,7 +513,7 @@ var S = { token: null, user: null, perms: {}, schema: {}, lk: { barangays: [], i
   rptPg: { d: { page: 1, size: pgSize() }, s: { page: 1, size: pgSize() }, l: { page: 1, size: pgSize() } } };
 
 /* ---------------- Data layer: load once, render from memory, sync in the background ---------------- */
-var DB = { lists: {}, v: 0, ready: false, loading: false, refreshing: false, last: 0, audit: null, auditTs: 0, auditDirty: false };
+var DB = { lists: {}, dash: null, v: 0, ready: false, loading: false, refreshing: false, last: 0, audit: null, auditTs: 0, auditDirty: false };
 var LKM = { barangays: {}, items: {} }, AGG = null, TMP = 0, pendingW = 0, Q = Promise.resolve();
 function noop() {}
 function rows(e) { return DB.lists[e] || []; }
@@ -522,12 +523,23 @@ function indexById(list, id) { for (var i = 0; i < list.length; i++) if (list[i]
 function sig(list) { return list.map(function (r) { return r.id + '@' + (r.updated_at || ''); }).join('|'); }
 function nowIso() { var d = new Date(); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
 function rebuildLk() {
-  S.lk.barangays = rows('barangays').map(function (b) { return { id: b.id, name: b.name }; }).sort(byName);
-  S.lk.items = rows('items').map(function (i) { return { id: i.id, name: i.name, unit: i.unit }; }).sort(byName);
+  if (DB.lists.barangays) S.lk.barangays = rows('barangays').map(function (b) { return { id: b.id, name: b.name }; }).sort(byName);
+  if (DB.lists.items) S.lk.items = rows('items').map(function (i) { return { id: i.id, name: i.name, unit: i.unit }; }).sort(byName);
   LKM.barangays = {}; LKM.items = {};
-  S.lk.barangays.forEach(function (x) { LKM.barangays[x.id] = x.name; });
-  S.lk.items.forEach(function (x) { LKM.items[x.id] = x.name; });
+  (S.lk.barangays || []).forEach(function (x) { LKM.barangays[x.id] = x.name; });
+  (S.lk.items || []).forEach(function (x) { LKM.items[x.id] = x.name; });
   Object.keys(DB.lists).forEach(function (k) { DB.lists[k].forEach(function (r) { r._s = null; }); });
+}
+function canLocalAgg() {
+  return ['barangays', 'items', 'deliveries', 'releases', 'distributions', 'returns'].every(function (k) { return S.perms[k] && S.perms[k].r; });
+}
+function canGo(id) {
+  if (!id) return false;
+  var m = MENU.filter(function (x) { return x.id === id; })[0];
+  if (!m) return false;
+  if (m.e) return !!(S.perms[m.e] && S.perms[m.e].r);
+  if (m.p) return !!(S.perms[m.p] && S.perms[m.p].r);
+  return S.perms[id] ? !!S.perms[id].r : true;
 }
 function setLists(l) {
   Object.keys(l).forEach(function (k) { DB.lists[k] = l[k]; });
@@ -545,6 +557,8 @@ function syncAuth(d) {
   if (d.user) S.user = d.user;
   if (d.perms) S.perms = d.perms;
   if (d.schema) S.schema = d.schema;
+  if (d.lookups) { S.lk = d.lookups; rebuildLk(); }
+  if (d.dash) DB.dash = d.dash;
   if (d.user || d.perms || d.schema) saveSes();
 }
 function apiQ() { var a = arguments, p = Q.then(function () { return api.apply(null, a); }); Q = p.then(noop, noop); return p; }
@@ -560,19 +574,31 @@ function revalidate(force) {
   if (!S.token || !DB.ready || DB.loading || DB.refreshing || pendingW > 0) return;
   if (!force && Date.now() - DB.last < 40000) return;
   DB.refreshing = true; var tok = S.token;
-  api('bootstrap', tok).then(function (d) { if (S.token === tok && pendingW === 0) { syncAuth(d); mergeLists(d.lists); } })
-    .catch(function (e) { if (e && e.message === 'SESSION_EXPIRED') fail(e); })
+  api('bootstrap', tok).then(function (d) {
+    if (S.token === tok && pendingW === 0) {
+      var prevDash = DB.dash ? JSON.stringify(DB.dash) : '';
+      syncAuth(d);
+      var ch = mergeLists(d.lists);
+      if (!ch && S.view === 'dashboard' && d.dash && JSON.stringify(d.dash) !== prevDash) { saveBoot(); redraw(); }
+    }
+  }).catch(function (e) { if (e && e.message === 'SESSION_EXPIRED') fail(e); })
     .then(function () { DB.refreshing = false; });
 }
 function refreshNow() {
   if (pendingW > 0) return Promise.resolve();
   var tok = S.token;
-  return api('bootstrap', tok).then(function (d) { if (S.token === tok && pendingW === 0) { syncAuth(d); mergeLists(d.lists); } }).catch(fail);
+  return api('bootstrap', tok).then(function (d) {
+    if (S.token === tok && pendingW === 0) {
+      syncAuth(d);
+      var ch = mergeLists(d.lists);
+      if (!ch && S.view === 'dashboard' && d.dash) { saveBoot(); redraw(); }
+    }
+  }).catch(fail);
 }
 function prefetchAudit() { if (S.perms.audit && S.perms.audit.r && !DB.audit) setTimeout(function () { if (S.token && !DB.audit) fetchAudit(); }, 400); }
 function redraw() {
   if (!S.token) return;
-  if (S.view === 'dashboard') { if (DB.ready && $('#dBrgyBody')) drawDash(agg()); }
+  if (S.view === 'dashboard') { if (DB.ready && ($('#dBrgyBody') || $('#content .skel'))) renderDash(); }
   else if (S.tbl && S.tbl.e === S.view && $('#tBody')) drawTable();
 }
 function touch(e) {
@@ -665,7 +691,8 @@ function cvalidate(e, rec, old) {
       if (f.opts.indexOf(v) < 0) throw verr(f.label + ' has an invalid value.', f.key);
       out[f.key] = v;
     } else if (f.type === 'ref') {
-      if (!rows(f.ref).some(function (r) { return r.id === v; })) throw verr(f.label + ' is invalid.', f.key);
+      var refList = rows(f.ref).length ? rows(f.ref) : (S.lk[f.ref] || []);
+      if (!refList.some(function (r) { return r.id === v; })) throw verr(f.label + ' is invalid.', f.key);
       out[f.key] = v;
     } else {
       if (v.length > (f.type === 'textarea' ? 500 : 150)) throw verr(f.label + ' is too long.', f.key);
@@ -694,7 +721,7 @@ function crules(e, c, old) {
     var used = Math.max(sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
     if (others + c.quantity < used) throw verr('Quantity is lower than what was already distributed/returned for this barangay.', 'quantity');
   }
-  if (e === 'distributions') {
+  if (e === 'distributions' && S.perms.releases && S.perms.releases.r) {
     var tot = c.claimed + c.unclaimed + c.damaged, rel = sumBy('releases', c.barangay_id, c.item_id, ['quantity']);
     var usedD = sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged'], id);
     if (usedD + tot > rel) throw verr('Total exceeds the quantity released to this barangay (' + rel + '). Already recorded: ' + usedD + '.', 'claimed');
@@ -709,6 +736,7 @@ function crules(e, c, old) {
 function cdelCheck(e, row) {
   var id = row.id;
   if (e === 'users') {
+    if (row.role === 'Admin' && S.user.role !== 'Admin') return 'Only an Admin can modify or delete Admin accounts.';
     if (id === S.user.id) return 'You cannot delete your own account.';
     if (row.role === 'Admin' && row.status === 'Active' && activeAdmins(id) < 1) return 'At least one active Admin is required.';
   }
@@ -921,18 +949,22 @@ function clearSes() {
 }
 function saveBoot() {
   if (!S.token || !DB.ready) return;
-  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ t: S.token, l: DB.lists })); } catch (e) {}
+  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ t: S.token, l: DB.lists, lk: S.lk, d: DB.dash })); } catch (e) {}
 }
 function readBoot(tok) {
   if (!tok) return null;
-  try { var b = JSON.parse(sessionStorage.getItem(BOOT_KEY) || 'null'); return (b && b.t === tok && b.l) ? b.l : null; } catch (e) { return null; }
+  try { var b = JSON.parse(sessionStorage.getItem(BOOT_KEY) || 'null'); return (b && b.t === tok && b.l) ? b : null; } catch (e) { return null; }
 }
 function resumeSession() {
   var d = readSes();
   if (!d) return false;
   S.token = d.token; S.user = d.user; S.perms = d.perms; S.schema = d.schema;
-  var bl = readBoot(d.token);
-  if (bl) { setLists(bl); DB.last = 0; }
+  var b = readBoot(d.token);
+  if (b) {
+    if (b.lk) S.lk = b.lk;
+    if (b.d) DB.dash = b.d;
+    setLists(b.l); DB.last = 0;
+  }
   startApp(d.view || 'dashboard');
   if (DB.ready) revalidate(true);
   else if (!DB.loading) loadAll();
@@ -961,7 +993,8 @@ $('#lgForm').addEventListener('submit', function (ev) {
   setBusy(b, true, 'Signing in…'); $('#lgErr').textContent = '';
   api('login', u, p).then(function (d) {
     S.token = d.token; S.user = d.user; S.perms = d.perms; S.schema = d.schema;
-    DB.lists = {}; DB.ready = false; DB.loading = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0;
+    DB.lists = {}; DB.dash = null; DB.ready = false; DB.loading = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0;
+    if (d.lookups) { S.lk = d.lookups; rebuildLk(); }
     if (d.boot) { setLists(d.boot); prefetchAudit(); }
     saveSes();
     pEl.value = ''; resetPwToggles($('#lgForm')); startApp();
@@ -971,7 +1004,7 @@ $('#lgForm').addEventListener('submit', function (ev) {
 function signOut(expired) {
   var t = S.token; S.token = null; S.user = null; S.view = ''; S.tbl = null; S.rep = null;
   clearSes();
-  DB.lists = {}; DB.ready = false; DB.loading = false; DB.refreshing = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0; Q = Promise.resolve();
+  DB.lists = {}; DB.dash = null; DB.ready = false; DB.loading = false; DB.refreshing = false; DB.audit = null; DB.v++; AGG = null; pendingW = 0; Q = Promise.resolve();
   hideSbTip();
   if (t && !expired) api('logout', t).catch(noop);
   closeModal(); resetPwToggles($('#lgForm')); show('vLogin');
@@ -1033,17 +1066,17 @@ function startApp(initialView) {
   var html = '', pend = '';
   MENU.forEach(function (m) {
     if (m.sec) { pend = '<h4>' + m.sec + '</h4>'; return; }
-    var ok = m.e ? S.perms[m.e].r : (m.p ? S.perms[m.p].r : true);
-    if (!ok) return;
+    if (!canGo(m.id)) return;
     html += pend + '<a tabindex="0" role="link" data-go="' + m.id + '" data-tip="' + esc(m.t) + '">' + ic(m.i) + '<span class="nav-t">' + esc(m.t) + '</span></a>'; pend = '';
   });
   $('#nav').innerHTML = html;
   try { setSbCol(localStorage.getItem('ph26_sb_col') === '1'); } catch (e) { setSbCol(false); }
   $('.uchip').setAttribute('data-tip', u.name + ' · ' + u.role);
-  var v = initialView && MENU.some(function (m) { return m.id === initialView && (m.e ? (S.perms[m.e] && S.perms[m.e].r) : (m.p ? (S.perms[m.p] && S.perms[m.p].r) : true)); }) ? initialView : 'dashboard';
+  var v = canGo(initialView) ? initialView : (canGo('dashboard') ? 'dashboard' : 'profile');
   show('vApp'); go(v, true);
 }
 function go(id, force) {
+  if (!canGo(id)) id = canGo('dashboard') ? 'dashboard' : 'profile';
   S.view = id; saveSes(); closeNav(); hideSbTip();
   [].forEach.call(document.querySelectorAll('#nav a'), function (a) {
     var on = a.getAttribute('data-go') === id; a.classList.toggle('on', on);
@@ -1122,7 +1155,12 @@ function drawDash(d) {
   drawDashTables(d);
   $('#dRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
 }
-function renderDash() { drawDash(agg()); }
+function renderDash() {
+  if (canLocalAgg()) { drawDash(agg()); return; }
+  if (DB.dash) { drawDash(DB.dash); return; }
+  $('#content').innerHTML = head('Dashboard', 'Welcome, ' + S.user.name + ' — live overview of the Pamaskong Handog 2026 distribution.') + '<div class="card">' + SKEL + '</div>';
+  api('dashboard', S.token).then(function (d) { DB.dash = d; saveBoot(); if (S.view === 'dashboard') drawDash(d); }).catch(fail);
+}
 
 /* ---------------- Generic CRUD module ---------------- */
 function lkName(ref, id) { return (LKM[ref] && LKM[ref][id]) || '(removed)'; }
@@ -1179,8 +1217,10 @@ function drawTable() {
   } else {
     $('#tBody').innerHTML = '<table class="rt"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
       res.slice.map(function (r) {
+        var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
         return '<tr' + (r._pending ? ' class="pend"' : '') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
           (act ? '<td class="no-print act" style="white-space:nowrap">' + (r._pending ? '<span class="badge b-mut"><span class="spinner"></span>Saving…</span>' :
+            roUser ? '<span class="badge b-mut" title="Admin profile details and password can only be edited by an Admin">Admin only</span>' :
             (p.u ? '<button class="btn sec sm" data-act="edit" data-id="' + esc(r.id) + '">Edit</button> ' : '') + (p.d ? '<button class="btn dng-out sm" data-act="del" data-id="' + esc(r.id) + '">Delete</button>' : '')) + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table>';
   }
@@ -1194,7 +1234,9 @@ function fieldHtml(f, row, draft) {
   var v = draft && draft[f.key] !== undefined ? draft[f.key] : (row ? row[f.key] : (f.def !== undefined ? f.def : (f.type === 'date' ? today() : ''))); if (v == null) v = '';
   var id = 'f_' + f.key, lab = '<label for="' + id + '">' + esc(f.label) + (f.req ? ' <b class="rq">*</b>' : '') + '</label>', c;
   if (f.type === 'select' || f.type === 'ref') {
-    var o = f.type === 'ref' ? S.lk[f.ref].map(function (x) { return [x.id, x.name]; }) : f.opts.map(function (x) { return [x, x]; });
+    var rawOpts = f.type === 'ref' ? S.lk[f.ref].map(function (x) { return [x.id, x.name]; }) :
+      ((f.key === 'role' && S.user && S.user.role !== 'Admin') ? f.opts.filter(function (x) { return x !== 'Admin'; }) : f.opts).map(function (x) { return [x, x]; });
+    var o = rawOpts;
     if (f.type === 'ref' && !row && !v && o.length === 1) v = o[0][0];
     c = '<select class="fld" id="' + id + '"><option value="">— Select —</option>' + o.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select>';
   } else if (f.type === 'textarea') c = '<textarea class="fld" id="' + id + '" rows="2" maxlength="500">' + esc(v) + '</textarea>';
@@ -1205,6 +1247,9 @@ function fieldHtml(f, row, draft) {
 function openForm(e, id, draft, err) {
   var sc = S.schema[e], row = id ? rows(e).filter(function (r) { return r.id === id; })[0] : null;
   if (id && !row) return;
+  if (e === 'users' && row && row.role === 'Admin' && S.user && S.user.role !== 'Admin') {
+    toast('Only an Admin can edit Admin profile details or password.', 'err'); return;
+  }
   modal((row ? 'Edit ' : 'Add ') + sc.one, '<form id="frm" novalidate><div class="grid2">' + sc.fields.map(function (f) { return fieldHtml(f, row, draft); }).join('') + '</div><p class="err" id="fErr" role="alert"></p><div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri" id="fSave">' + (row ? 'Save changes' : 'Create') + '</button></div></form>', true, row ? 'Update record details and save changes.' : 'Fill out the required fields below.');
   if (err) $('#fErr').textContent = err;
   $('#frm').addEventListener('submit', function (ev) {
@@ -1264,11 +1309,19 @@ function renderReports() {
   S.rep = null;
   $('#rPrint').onclick = function () { window.print(); };
   $('#rGo').onclick = function () {
-    var f = $('#rFrom').value, t = $('#rTo').value;
+    var b = this, f = $('#rFrom').value, t = $('#rTo').value, type = $('#rType').value;
     if (f && t && f > t) { toast('“From” must not be after “To”.', 'err'); return; }
-    S.rep = { type: $('#rType').value, f: f, t: t, d: reportLocal(f, t) };
     S.rptPg.d.page = S.rptPg.s.page = S.rptPg.l.page = 1;
-    paintRep(); $('#rPrint').disabled = false;
+    if (canLocalAgg()) {
+      S.rep = { type: type, f: f, t: t, d: reportLocal(f, t) };
+      paintRep(); $('#rPrint').disabled = false;
+      return;
+    }
+    setBusy(b, true, 'Generating…'); $('#rOut').innerHTML = SKEL; $('#rPrint').disabled = true;
+    api('reportData', S.token, f, t).then(function (d) {
+      S.rep = { type: type, f: f, t: t, d: d };
+      paintRep(); $('#rPrint').disabled = false;
+    }).catch(fail).then(function () { setBusy(b, false); });
   };
 }
 function paintRep() {
@@ -1344,12 +1397,13 @@ function drawAudit() {
 
 /* ---------------- Profile ---------------- */
 function renderProfile() {
-  var u = S.user, mods = MENU.filter(function (m) { return m.id && m.id !== 'profile' && (m.e ? S.perms[m.e].r : m.p ? S.perms[m.p].r : true); }).map(function (m) { return esc(m.t); }).join(', ');
-  var w = function (e) { var p = S.perms[e], a = []; if (p.c) a.push('create'); if (p.u) a.push('edit'); if (p.d) a.push('delete'); return a.length ? a.join('/') : 'view only'; };
+  var u = S.user, mods = MENU.filter(function (m) { return m.id && m.id !== 'profile' && canGo(m.id); }).map(function (m) { return esc(m.t); }).join(', ');
+  var w = function (e) { var p = S.perms[e]; if (!p || !p.r) return 'no access'; var a = []; if (p.c) a.push('create'); if (p.u) a.push('edit'); if (p.d) a.push('delete'); return a.length ? a.join('/') : 'view only'; };
+  var usrAcc = S.perms.users && S.perms.users.r ? (w('users') + (u.role !== 'Admin' ? ' (Admin protected)' : '')) : 'no access';
   $('#content').innerHTML = head('My Profile', 'Your account details and security.') +
     '<div class="two" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"><div class="card"><div class="card-h"><div><h3 class="card-t">Account</h3><p class="card-d">Your assigned role and module access</p></div></div><div class="card-c"><div class="uchip" style="margin-bottom:var(--s4);padding:0"><div class="av" style="width:48px;height:48px;font-size:18px">' + esc(u.name.charAt(0).toUpperCase()) + '</div><div class="uinfo"><b style="font-size:15px">' + esc(u.name) + '</b><small>@' + esc(u.username) + '</small></div></div>' +
     '<div class="sep" style="margin:var(--s3) 0"></div>' +
-    '<p style="margin-bottom:10px">Role: ' + badge(u.role) + '</p><p style="margin-bottom:10px"><b>Accessible modules</b><br><span class="mut">' + mods + '</span></p><p style="font-size:13px"><b>Transactions:</b> <span class="mut">' + w('releases') + '</span><br><b>Master data:</b> <span class="mut">' + w('barangays') + '</span><br><b>Users:</b> <span class="mut">' + (S.perms.users.r ? w('users') : 'no access') + '</span></p></div></div>' +
+    '<p style="margin-bottom:10px">Role: ' + badge(u.role) + '</p><p style="margin-bottom:10px"><b>Accessible modules</b><br><span class="mut">' + mods + '</span></p><p style="font-size:13px"><b>Warehouse (Deliveries / Releases / Returns):</b> <span class="mut">' + w('releases') + '</span><br><b>Barangay Distribution:</b> <span class="mut">' + w('distributions') + '</span><br><b>Master data (Barangays / Items):</b> <span class="mut">' + w('barangays') + '</span><br><b>Users:</b> <span class="mut">' + usrAcc + '</span></p></div></div>' +
     '<div class="card"><div class="card-h"><div><h3 class="card-t">Change password</h3><p class="card-d">Use at least 8 characters for a strong password</p></div></div><div class="card-c"><form id="pwf" class="fg-grp" novalidate><div class="fg"><label for="pw0">Current password</label>' + pwWrap('<input class="input-ctrl" type="password" id="pw0" autocomplete="current-password">') + '</div><div class="fg"><label for="pw1">New password (min. 8 characters)</label>' + pwWrap('<input class="input-ctrl" type="password" id="pw1" autocomplete="new-password">') + '</div><div class="fg"><label for="pw2">Confirm new password</label>' + pwWrap('<input class="input-ctrl" type="password" id="pw2" autocomplete="new-password">') + '</div><p class="err" id="pwE" role="alert"></p><div><button class="btn pri" id="pwB">Update password</button></div></form></div></div></div>';
   $('#pwf').addEventListener('submit', function (ev) {
     ev.preventDefault(); var b = $('#pwB'); if (b.disabled) return;

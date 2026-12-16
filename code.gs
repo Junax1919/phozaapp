@@ -6,7 +6,7 @@
  * Setup : 1) Run setup() once (authorize, then read the admin password in View > Logs).
  *         2) Deploy > New deployment > Web app > Execute as: Me | Who has access: Anyone.
  *            (Anyone is required for the public landing page; staff still authenticate in-app.)
- * Roles : Admin (full) · IT (users, master data, audit, read-only transactions) · Coordinator (transactions, reports)
+ * Roles : Admin (full) · IT (all modules except editing Admin) · Warehouse Staff · Distribution Leader
  */
 
 const APP = {
@@ -15,7 +15,7 @@ const APP = {
   MAX_FAILS: 5, LOCK_SECONDS: 900, PUB_TTL: 600, ROWS_TTL: 600, PUB_KEY: 'pub_v3',
   FAVICON: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ozamiz_City_seal.svg?width=64'
 };
-const ROLES = { ADMIN: 'Admin', IT: 'IT', COORD: 'Coordinator' };
+const ROLES = { ADMIN: 'Admin', IT: 'IT', WAREHOUSE: 'Warehouse Staff', DIST_LEAD: 'Distribution Leader' };
 const SYS_COLS = ['created_at', 'created_by', 'updated_at', 'updated_by', 'deleted'];
 const AUDIT_COLS = ['timestamp', 'username', 'role', 'action', 'entity', 'record_id', 'details'];
 
@@ -69,18 +69,24 @@ const ENTITIES = {
   users: { sheet: 'Users', label: 'User Accounts', one: 'User', prefix: 'USR', fields: [
     F('username', 'Username', 'text', true),
     F('full_name', 'Full Name', 'text', true),
-    F('role', 'Role', 'select', true, { opts: [ROLES.ADMIN, ROLES.IT, ROLES.COORD] }),
+    F('role', 'Role', 'select', true, { opts: [ROLES.ADMIN, ROLES.IT, ROLES.WAREHOUSE, ROLES.DIST_LEAD] }),
     F('status', 'Status', 'select', true, { opts: ['Active', 'Inactive'], def: 'Active' }),
     F('password', 'Password', 'password', false)] }
 };
 
-const RA = ROLES.ADMIN, RI = ROLES.IT, RC = ROLES.COORD;
-const MASTER = { r: [RA, RI, RC], c: [RA, RI], u: [RA, RI], d: [RA] };
-const TXN = { r: [RA, RI, RC], c: [RA, RC], u: [RA, RC], d: [RA] };
+const RA = ROLES.ADMIN, RI = ROLES.IT, RW = ROLES.WAREHOUSE, RD = ROLES.DIST_LEAD;
+const WH_DATA = { r: [RA, RI, RW], c: [RA, RI, RW], u: [RA, RI, RW], d: [RA] };
 const PERMS = {
-  barangays: MASTER, items: MASTER, deliveries: TXN, releases: TXN, distributions: TXN, returns: TXN,
+  dashboard: { r: [RA, RI, RW, RD] },
+  barangays: WH_DATA,
+  items: WH_DATA,
+  deliveries: WH_DATA,
+  releases: WH_DATA,
+  returns: WH_DATA,
+  distributions: { r: [RA, RI, RD], c: [RA, RI, RD], u: [RA, RI, RD], d: [RA] },
   users: { r: [RA, RI], c: [RA, RI], u: [RA, RI], d: [RA] },
-  audit: { r: [RA, RI] }, reports: { r: [RA, RI, RC] }
+  audit: { r: [RA, RI, RW, RD] },
+  reports: { r: [RA, RI, RW, RD] }
 };
 
 /* ---------- Web app entry (thin) ---------- */
@@ -211,12 +217,14 @@ function login(username, password) {
         locked_(() => { const salt = Utilities.getUuid(); writeObj_('users', Object.assign({}, user, { salt: salt, hash: hash_(pw, salt) })); });
       } catch (e) { console.error(e); }
     }
-    const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: user.role, iat: Date.now(), t: Date.now() };
+    const userRole = user.role === 'Coordinator' ? RD : user.role;
+    const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: userRole, iat: Date.now(), t: Date.now() };
     sessionPut_(s);
     audit_(s, 'LOGIN', 'users', user.id, '');
     return {
       token: s.token, user: { id: s.uid, username: s.username, name: s.name, role: s.role },
       perms: permsFor_(s.role), schema: schemaOut_(),
+      lookups: cached_('lk', APP.PUB_TTL, () => lookups_()),
       boot: peekLists_(s.role)
     };
   });
@@ -274,8 +282,11 @@ function bootstrap(token) {
   return api_(token, s => {
     const lists = {};
     Object.keys(ENTITIES).forEach(e => { if (PERMS[e] && PERMS[e].r.indexOf(s.role) >= 0) lists[e] = listRows_(e); });
+    const fullAgg = ['barangays', 'items', 'deliveries', 'releases', 'distributions', 'returns'].every(e => PERMS[e].r.indexOf(s.role) >= 0);
     return {
       lists: lists, stamp: Date.now(),
+      lookups: cached_('lk', APP.PUB_TTL, () => lookups_()),
+      dash: fullAgg ? undefined : cached_('dash', APP.PUB_TTL, () => { const a = aggregate_(); return { totals: a.totals, brgy: a.brgy, stock: a.stock }; }),
       user: { id: s.uid, username: s.username, name: s.name, role: s.role },
       perms: permsFor_(s.role), schema: schemaOut_()
     };
@@ -328,6 +339,7 @@ function remove(token, entity, id) {
       const row = readAll_(entity).filter(r => r.id === id)[0];
       if (!row) throw new Error('Record not found or already deleted.');
       if (entity === 'users') {
+        if (row.role === RA && s.role !== RA) throw new Error('Only an Admin can modify or delete Admin accounts.');
         if (id === s.uid) throw new Error('You cannot delete your own account.');
         if (row.role === RA && row.status === 'Active' && activeAdmins_(id) < 1) throw new Error('At least one active Admin is required.');
       }
@@ -374,10 +386,13 @@ function bulkAddBarangays(token, names, scheduleDate) {
 
 /* ---------- Dashboard, reports, audit ---------- */
 function dashboard(token) {
-  return api_(token, () => cached_('dash', APP.PUB_TTL, () => {
-    const a = aggregate_();
-    return { totals: a.totals, brgy: a.brgy, stock: a.stock };
-  }));
+  return api_(token, s => {
+    need_(s, 'dashboard', 'r');
+    return cached_('dash', APP.PUB_TTL, () => {
+      const a = aggregate_();
+      return { totals: a.totals, brgy: a.brgy, stock: a.stock };
+    });
+  });
 }
 
 function reportData(token, from, to) {
