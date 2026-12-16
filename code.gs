@@ -177,7 +177,12 @@ function setup() {
   Logger.log('Database: ' + ss.getUrl());
 }
 
+/* Callable from the web like any public function, so it needs a one-time switch that only a project editor can set:
+ * Project Settings > Script Properties > ALLOW_ADMIN_RESET = yes, then run this from the editor. */
 function resetAdminPassword() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ALLOW_ADMIN_RESET') !== 'yes') throw new Error('Not allowed.');
+  props.deleteProperty('ALLOW_ADMIN_RESET');
   const u = readAll_('users').filter(x => x.username === 'admin')[0];
   if (!u) throw new Error('Admin account not found. Run setup().');
   const pw = randomPw_(), salt = Utilities.getUuid();
