@@ -126,7 +126,6 @@ const POST_API = {
   audit: audit,
   bootstrap: bootstrap,
   ping: ping,
-  googleClientId: googleClientId,
   googleTokenLogin: googleTokenLogin
 };
 
@@ -234,7 +233,7 @@ function googleConfig_() {
 /* Run once from the editor to grant the external-request permission. */
 function googleSignInSetup() {
   UrlFetchApp.fetch('https://accounts.google.com/.well-known/openid-configuration');
-  Logger.log(googleConfig_() ? 'Google sign-in is configured.' : 'Add the three GOOGLE_* Script Properties.');
+  Logger.log('External requests are authorized.');
 }
 
 function digest_(v) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, v)); }
@@ -263,14 +262,12 @@ function googleUser_(t, clientId) {
   return { error: 'No active staff account is linked to this Google account.' };
 }
 
-/* ---- Google button for the externally hosted frontend (only GOOGLE_CLIENT_ID is needed) ---- */
-function googleClientId() {
-  return wrap_(() => ({ id: PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID') || '' }));
-}
+/* ---- Google button for the externally hosted frontend (no client secret needed) ---- */
+const GOOGLE_WEB_CLIENT_ID = '737334843720-ddaim3vt7i9umd14vr8mlf1ti5au459m.apps.googleusercontent.com';
 
 function googleTokenLogin(idToken) {
   return wrap_(() => {
-    const clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+    const clientId = GOOGLE_WEB_CLIENT_ID;
     // Google validates the signature and expiry; the claims are checked in googleUser_.
     const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(idToken || '')), { muteHttpExceptions: true });
     if (!clientId || res.getResponseCode() !== 200) throw new Error('Google sign-in failed. Please try again.');

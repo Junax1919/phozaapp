@@ -1473,22 +1473,20 @@ function finishGoogle(g) {
     .then(function () { setBusy(b, false); });
 }
 /* Externally hosted copy (e.g. Cloudflare Pages): Google Identity Services button */
+var GOOGLE_CLIENT_ID = '737334843720-ddaim3vt7i9umd14vr8mlf1ti5au459m.apps.googleusercontent.com';   // public identifier, not a secret
 var gisStarted = false;
 function prepGis() {
   if (gisStarted || $('#vLogin').hidden || (window.google && google.script && google.script.run)) return;
   gisStarted = true;
-  api('googleClientId').then(function (d) {
-    if (!d.id) return;
-    var js = document.createElement('script');
-    js.src = 'https://accounts.google.com/gsi/client';
-    js.onload = function () {
-      var box = $('#lgGis'); box.hidden = false;
-      google.accounts.id.initialize({ client_id: d.id, callback: onGisCredential });
-      google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', text: 'signin_with', width: Math.min(400, box.offsetWidth || 300) });
-    };
-    js.onerror = function () { gisStarted = false; js.remove(); };
-    document.head.appendChild(js);
-  }).catch(function () { gisStarted = false; });
+  var js = document.createElement('script');
+  js.src = 'https://accounts.google.com/gsi/client';
+  js.onload = function () {
+    var box = $('#lgGis'); box.hidden = false;
+    google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: onGisCredential });
+    google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', text: 'signin_with', width: Math.min(400, box.offsetWidth || 300) });
+  };
+  js.onerror = function () { gisStarted = false; js.remove(); $('#lgErr').textContent = 'Google sign-in could not load. Check your connection or ad blocker.'; };
+  document.head.appendChild(js);
 }
 function onGisCredential(res) {
   var b = $('#lgBtn'); if (b.disabled) return;
