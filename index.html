@@ -300,16 +300,6 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
 #vLanding #pTbl tbody tr:hover td{color:var(--fg)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:640px){
-  .rt{display:block;width:100%}.rt thead{display:none}.rt tbody,.rt tfoot{display:block}
-  .rt tr{display:block;margin:10px 12px;padding:4px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-  .rt td{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:9px 0;border:0;border-bottom:1px dashed var(--line);text-align:right;word-break:break-word}
-  .rt td:last-child{border-bottom:0}
-  .rt td::before{content:attr(data-l);flex:none;max-width:46%;text-align:left;font-size:12px;font-weight:500;color:var(--mut)}
-  .rt td:empty{display:none}
-  .rt td.act{justify-content:flex-end;flex-wrap:wrap;gap:8px}.rt td.act::before{display:none}
-  .rt .clip{max-width:none;white-space:normal}
-  .rt tbody tr:hover,#vLanding #pTbl tbody tr:hover{background:var(--card)}
-  .rt tfoot tr{background:var(--surface)}
   .tb-date{display:none}.tb-in{gap:8px}
   .tools{flex-direction:column;align-items:stretch}.tools .t-col{min-width:0;width:100%}
   .pager{flex-direction:column;align-items:stretch;gap:10px}.pg-acts,.pg-meta{justify-content:space-between}
@@ -321,7 +311,10 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
   .ct th{padding:8px 10px;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--fg);white-space:nowrap}
   .ct td{padding:8px 10px;white-space:nowrap;line-height:1.35}
   .ct th.num,.ct td.num{text-align:right}
-  .ct td[data-l="Barangay"],.ct td[data-l="Goods / Item"],.ct td[data-l="Remarks"]{white-space:normal;min-width:92px;max-width:150px}
+  .ct td[data-l*="Barangay"],.ct td[data-l*="Item"],.ct td[data-l="Full Name"],.ct td[data-l="Email Address"],.ct td[data-l="Remarks"]{white-space:normal;min-width:92px;max-width:150px}
+  .ct td[data-l="Email Address"]{word-break:break-all}
+  .ct td[data-l="Details"]{white-space:normal;min-width:180px;max-width:240px!important}
+  .ct td.act{white-space:nowrap}
   .ct .clip{max-width:130px}
   .ct .prog{min-width:84px;flex:0 1 96px}
   .ct .badge{font-size:11px;padding:1px 8px}
@@ -1174,7 +1167,7 @@ function drawDash(d) {
     '<div class="kpis">' + K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + n(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('') + '</div>' +
     '<div class="card" style="margin-top:var(--s4)"><div class="card-c"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:14px">Overall claim rate</b><span class="mut" style="font-size:13px">' + n(t.claimed) + ' of ' + n(t.released) + ' released packs claimed · ' + t.brgyDone + ' of ' + t.brgyTotal + ' barangays completed</span></div><div class="bar" style="margin-top:10px;height:10px"><i style="width:' + pct + '%"></i></div><small class="mut" style="display:block;margin-top:6px">' + pct + '% claimed</small></div></div>' +
     '<div class="two"><div class="card"><div class="card-h"><div><h3 class="card-t">Barangay Distribution Progress</h3><p class="card-d">Schedule, release totals, and distribution claim rate</p></div></div><div class="tw"><table class="ct ct-s1"><thead><tr><th>Barangay</th><th>Schedule</th><th>Status</th><th class="num">Delivered</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th>Claim rate</th></tr></thead><tbody id="dBrgyBody"></tbody></table></div><div class="pager" id="dBrgyPager" hidden></div></div>' +
-    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = Delivered − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Item</th><th class="num">Delivered</th><th class="num">Out</th><th class="num">Return</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
+    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = Delivered − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="ct ct-s1"><thead><tr><th>Item</th><th class="num">Delivered</th><th class="num">Out</th><th class="num">Return</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
   drawDashTables(d);
   $('#dRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
 }
@@ -1206,6 +1199,12 @@ function cellText(f, r) {
   return String(v == null ? '' : v);
 }
 function sidx(e, r) { return r._s || (r._s = cols(e).map(function (f) { return cellText(f, r); }).join(' ').toLowerCase()); }
+/* compact phone tables pin the most identifying column (name / username / barangay / item) when it is first or second */
+function ctClass(C) {
+  var keys = ['name', 'username', 'barangay_id', 'item_id'];
+  for (var k = 0; k < keys.length; k++) for (var i = 0; i < Math.min(C.length, 2); i++) if (C[i].key === keys[k]) return 'ct ct-s' + (i + 1);
+  return 'ct';
+}
 function cols(e) {
   var list = S.schema[e].fields.filter(function (f) { return f.type !== 'textarea' && f.type !== 'password'; });
   if (e === 'distributions') {
@@ -1238,7 +1237,7 @@ function drawTable() {
   if (!res.slice.length) {
     $('#tBody').innerHTML = emptyHtml('inbox', all.length ? 'No matching records' : 'No records yet', all.length ? 'Try adjusting your search filter.' : (p.c ? 'Click “Add” above to create the first record.' : 'Records will appear here once added.'));
   } else {
-    $('#tBody').innerHTML = '<table class="' + (e === 'distributions' ? 'ct ct-s2' : 'rt') + '"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
+    $('#tBody').innerHTML = '<table class="' + ctClass(C) + '"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
       res.slice.map(function (r) {
         var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
         return '<tr' + (r._pending ? ' class="pend"' : '') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
@@ -1377,8 +1376,8 @@ function drawRptDist() {
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
 function rptLedger(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger') + '<b>Current stock (all dates)</b><div class="tw"><table class="rt"><thead><tr><th>Item</th><th>Unit</th><th class="num">Delivered</th><th class="num">Released</th><th class="num">Returned</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
-    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="rt"><thead><tr><th>Date</th><th>Type</th><th>Ref</th><th>Item</th><th>Barangay</th><th class="num">In</th><th class="num">Out</th><th class="num">Damaged</th><th>Handled by</th></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d, f, t) + '</div>';
+  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger') + '<b>Current stock (all dates)</b><div class="tw"><table class="ct ct-s1"><thead><tr><th>Item</th><th>Unit</th><th class="num">Delivered</th><th class="num">Released</th><th class="num">Returned</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
+    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="ct"><thead><tr><th>Date</th><th>Type</th><th>Ref</th><th>Item</th><th>Barangay</th><th class="num">In</th><th class="num">Out</th><th class="num">Damaged</th><th>Handled by</th></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptStock() {
   var d = S.rep.d, res = pgSlice(d.stock, S.rptPg.s);
@@ -1419,7 +1418,7 @@ function drawAudit() {
   var q = ($('#aQ').value || '').toLowerCase().trim();
   var list = DB.audit.filter(function (x) { return !q || (x.user + ' ' + x.action + ' ' + x.entity + ' ' + x.details + ' ' + x.record).toLowerCase().indexOf(q) > -1; });
   var res = pgSlice(list, S.auditPg);
-  $('#aBody').innerHTML = res.slice.length ? '<table class="rt"><thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Module</th><th>Record</th><th>Details</th></tr></thead><tbody>' +
+  $('#aBody').innerHTML = res.slice.length ? '<table class="ct ct-s2"><thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Module</th><th>Record</th><th>Details</th></tr></thead><tbody>' +
     res.slice.map(function (x) { return '<tr><td data-l="Time" style="white-space:nowrap">' + ft(x.time) + '</td><td data-l="User">' + esc(x.user) + '</td><td data-l="Role">' + esc(x.role) + '</td><td data-l="Action">' + badge(x.action) + '</td><td data-l="Module">' + esc(x.entity) + '</td><td data-l="Record">' + esc(x.record) + '</td><td data-l="Details" style="max-width:360px;word-break:break-word">' + esc(x.details) + '</td></tr>'; }).join('') + '</tbody></table>' : emptyHtml('shield', 'No audit events found', 'Try clearing your filter or check back after staff activity.');
   renderPager($('#aPager'), S.auditPg, res, drawAudit);
 }
