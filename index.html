@@ -147,6 +147,10 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 
 #vLanding #pTbl tbody tr:hover{background:#f8fbff}
 #vLanding #pTbl tfoot td{background:#eff6ff;color:#0b2a5b;border-top-color:#bfdbfe}
+#vLanding #pTbl tbody tr.grp>td{background:#eef4ff;color:#1e3a8a;font-weight:700;border-top:1px solid #dbeafe}
+#vLanding #pTbl tbody tr.grp>td+td{font-weight:500;color:var(--mut)}
+#vLanding #pTbl tbody tr.sub>td{background:#f6f9ff;color:#0b2a5b;font-weight:600;border-top:1px dashed #bfdbfe}
+#vLanding #pTbl tbody tr.grp:hover,#vLanding #pTbl tbody tr.sub:hover{background:transparent}
 .tools{display:flex;gap:var(--s3);align-items:flex-end;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--bg)}
 .tools .t-col{display:flex;flex-direction:column;gap:6px;min-width:150px}
 .tools .grow{flex:1;min-width:200px}
@@ -299,7 +303,6 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
 @keyframes ping{0%{box-shadow:0 0 0 0 rgba(249,115,22,.5)}80%,100%{box-shadow:0 0 0 9px rgba(249,115,22,0)}}
 #vLanding .kpi{background:linear-gradient(180deg,#fff,#fbfdff)}
 #vLanding .kpi:hover{box-shadow:0 12px 26px rgba(29,78,216,.13)}
-#vLanding #pTbl tbody tr:nth-child(even){background:#fbfdff}
 #vLanding #pTbl tbody tr:hover{background:#eff6ff}
 #vLanding #pTbl tbody tr:hover td{color:var(--fg)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -322,7 +325,6 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
   :is(#vApp,#vLanding) .rt .prog{min-width:120px}
   :is(#vApp,#vLanding) .rt td.act{white-space:nowrap}
   #vLanding #pTbl th:not(:first-child){position:static}
-  #vLanding #pTbl tbody tr:nth-child(even)>:first-child{background:#fbfdff}
   #vLanding #pTbl tbody tr:hover>:first-child{background:#eff6ff}
   #vLanding #pTbl thead tr>:first-child{background:#eff6ff}
 }
@@ -895,14 +897,20 @@ function clearPubFilters() {
   S.pubPg.page = 1; renderPub();
 }
 /* ---- landing table sorting: default is Delivery Date, latest first ---- */
-var PUB_SORT = { key: 'delivery_date', dir: -1 };
+var PUB_SORT = { key: 'delivery_date', dir: -1 };   // group order follows it (PUB_GDIR)
 var PUB_TEXT = { item: 1, barangay: 1 };
 function pubVal(r, k) {
   if (k === 'dist') return r.dist_date || r.schedule_date || '';
   if (k === 'claimed' || k === 'unclaimed' || k === 'damaged') return r.dist_date ? r[k] : null;   // shown as "—"
   return r[k];
 }
+var PUB_GDIR = -1;   // order of the date groups: latest first until Delivery Date is sorted ascending
 function pubCompare(a, b) {
+  var ga = a.delivery_date || '', gb = b.delivery_date || '';
+  if (ga !== gb) return !ga ? 1 : !gb ? -1 : (ga < gb ? -1 : 1) * PUB_GDIR;
+  return pubRows(a, b);
+}
+function pubRows(a, b) {
   var k = PUB_SORT.key, va = pubVal(a, k), vb = pubVal(b, k), ea = va === null || va === '' || va === undefined, eb = vb === null || vb === '' || vb === undefined;
   if (ea !== eb) return ea ? 1 : -1;   // blanks always last, in either direction
   var c = ea ? 0 : PUB_TEXT[k] ? String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' }) : va < vb ? -1 : va > vb ? 1 : 0;
@@ -917,6 +925,7 @@ function syncPubSort() {
 }
 function setPubSort(key) {
   PUB_SORT.dir = key === PUB_SORT.key ? -PUB_SORT.dir : 1; PUB_SORT.key = key;
+  if (key === 'delivery_date') PUB_GDIR = PUB_SORT.dir;
   S.pubPg.page = 1; renderPub();
 }
 function renderPub() {
@@ -938,13 +947,27 @@ function renderPub() {
   // distribution progress = goods claimed by beneficiaries out of goods delivered to barangays (never rounds up to 100% early)
   var pct = t.del ? Math.min(100, t.cl / t.del * 100) : 0, pctTxt = pct >= 100 ? 100 : Math.min(99, Math.round(pct));
   var res = pgSlice(list, S.pubPg);
-  $('#pBody').innerHTML = res.slice.map(function (r) {
-    var has = !!r.dist_date;
-    return '<tr><td data-l="Goods / Item"><b>' + esc(r.item) + '</b></td><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Qty Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' +
+  // per-date totals use the whole filtered list, so a group split across pages still shows its full subtotal
+  var grp = {};
+  list.forEach(function (r) {
+    var g = grp[r.delivery_date || ''] = grp[r.delivery_date || ''] || { first: r, last: r, rows: 0, del: 0, cl: 0, un: 0, dm: 0 };
+    g.last = r; g.rows++; g.del += r.delivered; g.cl += r.claimed; g.un += r.unclaimed; g.dm += r.damaged;
+  });
+  var gLabel = function (k) { return k ? fd(k) : 'No delivery date'; };
+  var html = '', open = null;
+  res.slice.forEach(function (r) {
+    var k = r.delivery_date || '', g = grp[k], has = !!r.dist_date;
+    if (open !== k) {
+      html += '<tr class="grp"><td>' + gLabel(k) + '</td><td colspan="7">' + g.rows + ' record' + (g.rows === 1 ? '' : 's') + (g.first === r ? '' : ' · continued') + '</td></tr>';
+      open = k;
+    }
+    html += '<tr><td data-l="Goods / Item"><b>' + esc(r.item) + '</b></td><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Qty Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' +
       (has ? fd(r.dist_date) : '<span class="badge ' + (r.schedule_date ? 'b-info' : 'b-mut') + '">' + (r.schedule_date ? 'Scheduled ' + fd(r.schedule_date) : 'Pending') + '</span>') + '</td>' +
       '<td data-l="Claimed" class="num">' + (has ? n(r.claimed) : '—') + '</td><td data-l="Unclaimed" class="num">' + (has ? n(r.unclaimed) : '—') + '</td><td data-l="Damaged" class="num">' + (has ? n(r.damaged) : '—') + '</td></tr>';
-  }).join('');
-  $('#pFoot').innerHTML = list.length ? '<tr><td colspan="3">Total (' + list.length + ' row' + (list.length === 1 ? '' : 's') + ')</td><td data-l="Qty Delivered" class="num">' + n(t.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(t.cl) + '</td><td data-l="Unclaimed" class="num">' + n(t.un) + '</td><td data-l="Damaged" class="num">' + n(t.dm) + '</td></tr>' : '';
+    if (g.last === r) html += '<tr class="sub"><td>Subtotal</td><td colspan="2">' + gLabel(k) + '</td><td class="num">' + n(g.del) + '</td><td></td><td class="num">' + n(g.cl) + '</td><td class="num">' + n(g.un) + '</td><td class="num">' + n(g.dm) + '</td></tr>';
+  });
+  $('#pBody').innerHTML = html;
+  $('#pFoot').innerHTML = list.length ? '<tr><td>Grand Total</td><td colspan="2">' + list.length + ' record' + (list.length === 1 ? '' : 's') + '</td><td data-l="Qty Delivered" class="num">' + n(t.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(t.cl) + '</td><td data-l="Unclaimed" class="num">' + n(t.un) + '</td><td data-l="Damaged" class="num">' + n(t.dm) + '</td></tr>' : '';
   var filtered = !!(item || brgy || f || to || q);
   var title = bad ? 'Date From is after Date End' : (f && f === to && !item && !brgy && !q ? 'No records for ' + fd(f) : (filtered ? 'No records match the selected filters' : 'No records yet'));
   var msg = bad ? 'Choose a start date that is on or before the end date.' : 'Data appears once packs are released to barangays and distribution is recorded.';
