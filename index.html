@@ -144,8 +144,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
-.sortbar{display:none;align-items:center;gap:8px;margin:0 0 12px;font-size:12.5px;color:var(--mut)}.sortbar .fld{flex:1;min-width:0}
-@media (max-width:640px){.sortbar{display:flex}}
+
 #vLanding #pTbl tbody tr:hover{background:#f8fbff}
 #vLanding #pTbl tfoot td{background:#eff6ff;color:#0b2a5b;border-top-color:#bfdbfe}
 .tools{display:flex;gap:var(--s3);align-items:flex-end;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--bg)}
@@ -305,33 +304,27 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
 #vLanding #pTbl tbody tr:hover td{color:var(--fg)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:640px){
-  #vLanding .rt{display:block;width:100%}#vLanding .rt thead{display:none}#vLanding .rt tbody,#vLanding .rt tfoot{display:block}
-  #vLanding .rt tr{display:block;margin:10px 12px;padding:4px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-  #vLanding .rt td{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:9px 0;border:0;border-bottom:1px dashed var(--line);text-align:right;word-break:break-word}
-  #vLanding .rt td:last-child{border-bottom:0}
-  #vLanding .rt td::before{content:attr(data-l);flex:none;max-width:46%;text-align:left;font-size:12px;font-weight:500;color:var(--mut)}
-  #vLanding .rt td:empty{display:none}
-  #vLanding .rt td.act{justify-content:flex-end;flex-wrap:wrap;gap:8px}#vLanding .rt td.act::before{display:none}
-  #vLanding .rt .clip{max-width:none;white-space:normal}
-  #vLanding .rt tbody tr:hover,#vLanding #pTbl tbody tr:hover{background:var(--card)}
-  #vLanding .rt tfoot tr{background:var(--surface)}
   .tb-date{display:none}.tb-in{gap:8px}
   .tools{flex-direction:column;align-items:stretch}.tools .t-col{min-width:0;width:100%}
   .pager{flex-direction:column;align-items:stretch;gap:10px}.pg-acts,.pg-meta{justify-content:space-between}
 }
 /* phones/tablets: 16px inputs stop iOS from zooming the page when a field is tapped */
 @media (pointer:coarse){.fld,.input-ctrl{font-size:16px}}
-/* ---- admin tables on phones: compact, horizontally scrollable, first column pinned ---- */
+/* ---- tables on phones (admin panel and landing page): compact, horizontally scrollable, first column pinned ---- */
 @media screen and (max-width:640px){
-  #vApp .content div:has(>table.rt){overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
-  #vApp .rt{width:100%;font-size:13px}
-  #vApp .rt th,#vApp .rt td{padding:10px;white-space:nowrap;vertical-align:middle}
-  #vApp .rt td.num,#vApp .rt th.num{text-align:right;font-variant-numeric:tabular-nums}
-  #vApp .rt tr>:first-child:not([colspan]){position:sticky;left:0;z-index:1;background:var(--card);white-space:normal;min-width:96px;max-width:38vw;overflow-wrap:break-word;box-shadow:inset -1px 0 0 var(--line)}
-  #vApp .rt thead tr>:first-child{z-index:2;background:var(--surface)}
-  #vApp .rt .clip{max-width:180px}
-  #vApp .rt .prog{min-width:120px}
-  #vApp .rt td.act{white-space:nowrap}
+  #vApp .content div:has(>table.rt),#vLanding .tw{overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+  :is(#vApp,#vLanding) .rt{width:100%;font-size:13px}
+  :is(#vApp,#vLanding) .rt th,:is(#vApp,#vLanding) .rt td{padding:10px;white-space:nowrap;vertical-align:middle}
+  :is(#vApp,#vLanding) .rt td.num,:is(#vApp,#vLanding) .rt th.num{text-align:right;font-variant-numeric:tabular-nums}
+  :is(#vApp,#vLanding) .rt tr>:first-child:not([colspan]){position:sticky;left:0;z-index:1;background:var(--card);white-space:normal;min-width:96px;max-width:38vw;overflow-wrap:break-word;box-shadow:inset -1px 0 0 var(--line)}
+  :is(#vApp,#vLanding) .rt thead tr>:first-child{z-index:2;background:var(--surface)}
+  :is(#vApp,#vLanding) .rt .clip{max-width:180px}
+  :is(#vApp,#vLanding) .rt .prog{min-width:120px}
+  :is(#vApp,#vLanding) .rt td.act{white-space:nowrap}
+  #vLanding #pTbl th:not(:first-child){position:static}
+  #vLanding #pTbl tbody tr:nth-child(even)>:first-child{background:#fbfdff}
+  #vLanding #pTbl tbody tr:hover>:first-child{background:#eff6ff}
+  #vLanding #pTbl thead tr>:first-child{background:#eff6ff}
 }
 /* ---- landing filters + stat cards ---- */
 /* stat cards sit above the hero (a positioned element) so their overlapping top edge is never painted over */
@@ -374,7 +367,6 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
         <div class="t-col grow t-search"><label for="pQ">Search barangay or item</label><div class="input-group"><span class="input-addon" id="pSearchIc"></span><input class="input-ctrl" id="pQ" placeholder="e.g. Aguada"></div></div>
         <div class="t-btns"><button class="btn ghost" id="pClear" type="button">Clear filters</button><button class="btn" id="pRef">Refresh</button></div>
       </div>
-      <div class="sortbar no-print"><label for="pSortSel">Sort by</label><select class="fld" id="pSortSel"><option value="item">Goods / Item</option><option value="barangay">Barangay</option><option value="delivery_date">Delivery Date</option><option value="delivered">Qty Delivered</option><option value="dist">Distribution Date</option><option value="claimed">Claimed</option><option value="unclaimed">Unclaimed</option><option value="damaged">Damaged</option></select><button class="btn ghost sm" id="pSortDir" type="button"></button></div>
       <div class="tw"><table id="pTbl" class="rt"><thead><tr>
         <th data-sort="item" aria-sort="none"><button type="button" class="th-sort">Goods / Item<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="barangay" aria-sort="none"><button type="button" class="th-sort">Barangay<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="delivery_date" aria-sort="none"><button type="button" class="th-sort">Delivery Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="delivered" aria-sort="none"><button type="button" class="th-sort">Qty Delivered<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="dist" aria-sort="none"><button type="button" class="th-sort">Distribution Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="claimed" aria-sort="none"><button type="button" class="th-sort">Claimed<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="unclaimed" aria-sort="none"><button type="button" class="th-sort">Unclaimed<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="damaged" aria-sort="none"><button type="button" class="th-sort">Damaged<span class="th-ar" aria-hidden="true">↕</span></button></th>
       </tr></thead><tbody id="pBody"></tbody><tfoot id="pFoot"></tfoot></table></div>
@@ -922,11 +914,9 @@ function syncPubSort() {
     th.setAttribute('aria-sort', on ? (PUB_SORT.dir > 0 ? 'ascending' : 'descending') : 'none');
     th.querySelector('.th-ar').textContent = on ? (PUB_SORT.dir > 0 ? '▲' : '▼') : '↕';
   });
-  $('#pSortSel').value = PUB_SORT.key;
-  $('#pSortDir').textContent = PUB_SORT.dir > 0 ? 'Ascending ▲' : 'Descending ▼';
 }
-function setPubSort(key, dir) {
-  PUB_SORT.dir = dir || (key === PUB_SORT.key ? -PUB_SORT.dir : 1); PUB_SORT.key = key;
+function setPubSort(key) {
+  PUB_SORT.dir = key === PUB_SORT.key ? -PUB_SORT.dir : 1; PUB_SORT.key = key;
   S.pubPg.page = 1; renderPub();
 }
 function renderPub() {
@@ -974,8 +964,6 @@ $('#pSearchIc').innerHTML = ic('search');
 ['#pItem', '#pBrgy', '#pFrom', '#pTo'].forEach(function (s) { $(s).addEventListener('change', function () { S.pubPg.page = 1; renderPub(); }); });
 $('#pClear').onclick = clearPubFilters;
 document.querySelectorAll('#pTbl th[data-sort]').forEach(function (th) { th.querySelector('.th-sort').addEventListener('click', function () { setPubSort(th.getAttribute('data-sort')); }); });
-$('#pSortSel').addEventListener('change', function () { setPubSort(this.value, PUB_SORT.dir); });
-$('#pSortDir').addEventListener('click', function () { setPubSort(PUB_SORT.key, -PUB_SORT.dir); });
 $('#pQ').addEventListener('input', debounce(function () { S.pubPg.page = 1; renderPub(); }, 80));
 $('#pRef').onclick = function () { loadPub(true); };
 $('#goLogin').onclick = $('#fLogin').onclick = function () { show('vLogin'); $('#lgU').focus(); };
