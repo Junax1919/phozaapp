@@ -141,6 +141,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 #vLanding #pRef{border-color:#bfdbfe;color:#1d4ed8;background:#ffffff}
 #vLanding #pRef:hover:not(:disabled){background:#eff6ff;border-color:#93c5fd;color:#1e40af}
 #vLanding #pTbl th{background:#eff6ff;color:#1e3a8a;border-bottom-color:#dbeafe}
+.or-sep{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:12.5px}.or-sep::before,.or-sep::after{content:'';flex:1;border-top:1px solid var(--line)}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -398,6 +399,7 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
       <div class="fg"><label for="lgP">Password</label><div class="input-group pw-wrap"><input class="input-ctrl" id="lgP" type="password" autocomplete="current-password" placeholder="Enter your password" required><button type="button" class="pw-tog" aria-label="Show password" aria-pressed="false"></button></div></div>
       <p class="err" id="lgErr" role="alert"></p>
       <button class="btn pri" id="lgBtn" style="width:100%">Sign in</button>
+      <div class="or-sep" id="lgOr" role="separator" hidden>or login with</div>
       <a class="btn" id="lgG" target="_top" style="width:100%;text-decoration:none" hidden>Sign in with Google</a>
       <div id="lgGis" style="display:flex;justify-content:center" hidden></div>
     </form>
@@ -1585,6 +1587,9 @@ function onGisCredential(res) {
     .then(function () { setBusy(b, false); });
 }
 new MutationObserver(prepGis).observe($('#vLogin'), { attributes: true, attributeFilter: ['hidden'] });
+/* the divider shows only while a Google sign-in option is available */
+function syncOr() { $('#lgOr').hidden = $('#lgG').hidden && $('#lgGis').hidden; }
+['#lgG', '#lgGis'].forEach(function (q) { new MutationObserver(syncOr).observe($(q), { attributes: true, attributeFilter: ['hidden'] }); });
 new MutationObserver(prepGoogle).observe($('#vLogin'), { attributes: true, attributeFilter: ['hidden'] });
 setInterval(prepGoogle, 480000);   // the request link expires after 10 minutes
 
