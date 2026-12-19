@@ -632,14 +632,14 @@ function aggCompute() {
     var k = b + '|' + i;
     if (!map[k]) {
       var B = bm[b] || {}, M = im[i] || {};
-      map[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '', delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, returned: 0, returned_dmg: 0 };
+      map[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '', delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, missing: 0, returned: 0, returned_dmg: 0 };
       (brgRows[b] || (brgRows[b] = [])).push(map[k]);
     }
     return map[k];
   }
   rows('deliveries').forEach(function (r) { delBy[r.item_id] = (delBy[r.item_id] || 0) + r.quantity; });
   rows('releases').forEach(function (r) { relBy[r.item_id] = (relBy[r.item_id] || 0) + r.quantity; var o = get(r.barangay_id, r.item_id); o.delivered += r.quantity; if (r.release_date > o.delivery_date) o.delivery_date = r.release_date; });
-  rows('distributions').forEach(function (r) { var o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
+  rows('distributions').forEach(function (r) { var o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; o.missing += r.missing || 0; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
   rows('returns').forEach(function (r) {
     var o = get(r.barangay_id, r.item_id);
     retBy[r.item_id] = (retBy[r.item_id] || 0) + r.quantity; o.returned += r.quantity;
@@ -737,12 +737,12 @@ function crules(e, c, old) {
     var avail = stockOf(c.item_id, id);
     if (c.quantity > avail) throw verr('Insufficient warehouse stock. Available: ' + avail + '.', 'quantity');
     var others = sumBy('releases', c.barangay_id, c.item_id, ['quantity'], id);
-    var used = Math.max(sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
+    var used = Math.max(sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged', 'missing']), sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
     if (others + c.quantity < used) throw verr('Quantity is lower than what was already distributed/returned for this barangay.', 'quantity');
   }
   if (e === 'distributions' && S.perms.releases && S.perms.releases.r) {
-    var tot = c.claimed + c.unclaimed + c.damaged, rel = sumBy('releases', c.barangay_id, c.item_id, ['quantity']);
-    var usedD = sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged'], id);
+    var tot = c.claimed + c.unclaimed + c.damaged + (c.missing || 0), rel = sumBy('releases', c.barangay_id, c.item_id, ['quantity']);
+    var usedD = sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged', 'missing'], id);
     if (usedD + tot > rel) throw verr('Total exceeds the quantity released to this barangay (' + rel + '). Already recorded: ' + usedD + '.', 'claimed');
   }
   if (e === 'returns') {
@@ -766,7 +766,7 @@ function cdelCheck(e, row) {
   if ((e === 'deliveries' || e === 'returns') && stockOf(row.item_id, id) < 0) return 'Cannot delete: it would make warehouse stock negative.';
   if (e === 'releases') {
     var left = sumBy('releases', row.barangay_id, row.item_id, ['quantity'], id);
-    var dep = Math.max(sumBy('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
+    var dep = Math.max(sumBy('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged', 'missing']), sumBy('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
     if (left < dep) return 'Cannot delete: distribution/return records depend on this release.';
   }
   return '';
@@ -1104,7 +1104,7 @@ var MENU = [
 var SUB = {
   deliveries: 'Goods received from the supplier and warehoused by the GSO.',
   releases: 'Formal warehouse releases hauled to barangays one day before distribution.',
-  distributions: 'Claimed, unclaimed and damaged packs recorded per barangay.',
+  distributions: 'Claimed, unclaimed, damaged and missing packs recorded per barangay.',
   returns: 'Unclaimed and damaged packs returned from barangays to the warehouse.',
   barangays: 'The 51 barangays and their distribution schedules.', items: 'Types of goods delivered and distributed.', users: 'Accounts and role-based access.'
 };
@@ -1283,10 +1283,10 @@ function sidx(e, r) { return r._s || (r._s = cols(e).map(function (f) { return c
 function cols(e) {
   var list = S.schema[e].fields.filter(function (f) { return f.type !== 'textarea' && f.type !== 'password'; });
   if (e === 'distributions') {
-    var out = [];
+    var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
     list.forEach(function (f) {
       out.push(f);
-      if (f.key === 'damaged') out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.claimed) || 0) + (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
+      if (f.key === lastQty) out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.claimed) || 0) + (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0) + (Number(r.missing) || 0); } });
     });
     return out;
   }
@@ -1439,15 +1439,15 @@ function rptFoot(d, f, t) {
   return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Goods / Item: ' + esc(S.rep.item || 'All items') + ' · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + ' · Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p>';
 }
 function rptDist(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Returned</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
+  return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Missing</th><th class="num">Returned</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptDist() {
-  var d = S.rep.d, res = pgSlice(d.rows, S.rptPg.d), T = { de: 0, cl: 0, un: 0, dm: 0, re: 0 };
-  d.rows.forEach(function (r) { T.de += r.delivered; T.cl += r.claimed; T.un += r.unclaimed; T.dm += r.damaged; T.re += r.returned; });
+  var d = S.rep.d, res = pgSlice(d.rows, S.rptPg.d), T = { de: 0, cl: 0, un: 0, dm: 0, mi: 0, re: 0 };
+  d.rows.forEach(function (r) { T.de += r.delivered; T.cl += r.claimed; T.un += r.unclaimed; T.dm += r.damaged; T.mi += r.missing || 0; T.re += r.returned; });
   $('#rdB').innerHTML = res.slice.length ? res.slice.map(function (r) {
-    return '<tr><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Goods / Item">' + esc(r.item) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' + fd(r.dist_date) + '</td><td data-l="Claimed" class="num">' + n(r.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(r.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(r.damaged) + '</td><td data-l="Returned" class="num">' + n(r.returned) + '</td></tr>';
-  }).join('') : '<tr><td colspan="9"><div class="empty">No records in this period.</div></td></tr>';
-  $('#rdF').innerHTML = d.rows.length ? '<tr><td colspan="3">Total</td><td data-l="Delivered" class="num">' + n(T.de) + '</td><td></td><td data-l="Claimed" class="num">' + n(T.cl) + '</td><td data-l="Unclaimed" class="num">' + n(T.un) + '</td><td data-l="Damaged" class="num">' + n(T.dm) + '</td><td data-l="Returned" class="num">' + n(T.re) + '</td></tr>' : '';
+    return '<tr><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Goods / Item">' + esc(r.item) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' + fd(r.dist_date) + '</td><td data-l="Claimed" class="num">' + n(r.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(r.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(r.damaged) + '</td><td data-l="Missing" class="num">' + n(r.missing || 0) + '</td><td data-l="Returned" class="num">' + n(r.returned) + '</td></tr>';
+  }).join('') : '<tr><td colspan="10"><div class="empty">No records in this period.</div></td></tr>';
+  $('#rdF').innerHTML = d.rows.length ? '<tr><td colspan="3">Total</td><td data-l="Delivered" class="num">' + n(T.de) + '</td><td></td><td data-l="Claimed" class="num">' + n(T.cl) + '</td><td data-l="Unclaimed" class="num">' + n(T.un) + '</td><td data-l="Damaged" class="num">' + n(T.dm) + '</td><td data-l="Missing" class="num">' + n(T.mi) + '</td><td data-l="Returned" class="num">' + n(T.re) + '</td></tr>' : '';
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
 function rptLedger(d, f, t) {
