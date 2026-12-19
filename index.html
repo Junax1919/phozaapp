@@ -871,7 +871,7 @@ function loadPub(manual) {
   var btn = $('#pRef');
   if (!S.pub) {
     var c = window.__PH_BOOT__ || pubReadLocal();
-    if (c && c.rows && c.stock) { S.pub = c; renderPub(); } else pubSkeleton();
+    if (c && c.rows) { S.pub = c; renderPub(); } else pubSkeleton();
   }
   if (manual === true) setBusy(btn, true, 'Refreshing');
   api('publicReport').then(function (d) { S.pub = d; pubSaveLocal(d); renderPub(); }).catch(function (e) {
@@ -1525,7 +1525,25 @@ document.addEventListener('keydown', function (e) {
 });
 function tick() { if (document.visibilityState !== 'visible') return; if (S.token) revalidate(); else if (!$('#vLanding').hidden) loadPub(); }
 document.addEventListener('visibilitychange', tick);
-setInterval(tick, 45000);
+setInterval(tick, 45000);   // safety net; live sync below normally refreshes sooner
+
+/* ---- Live sync: poll the tiny server data version and reload only when someone changes a record ---- */
+var SYNC = { v: null, timer: 0, busy: false, active: Date.now() };
+['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) { window.addEventListener(ev, function () { SYNC.active = Date.now(); }, { passive: true }); });
+function syncNext(ms) { clearTimeout(SYNC.timer); SYNC.timer = setTimeout(syncPoll, ms); }
+function syncPoll() {
+  var idle = Date.now() - SYNC.active > 180000;   // quiet pages poll less often
+  if (document.visibilityState !== 'visible' || SYNC.busy || (!S.token && $('#vLanding').hidden)) return syncNext(idle ? 20000 : 5000);
+  SYNC.busy = true;
+  api('dataVersion').then(function (v) {
+    if (SYNC.v === null || v === SYNC.v) { SYNC.v = v; return; }
+    if (S.token && (!DB.ready || DB.loading || DB.refreshing || pendingW > 0)) return;   // retry on the next poll; do not miss it
+    SYNC.v = v;
+    if (S.token) { DB.auditDirty = true; revalidate(true); } else loadPub();
+  }).catch(noop).then(function () { SYNC.busy = false; syncNext(idle ? 20000 : 5000); });
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') syncNext(300); });
+syncNext(1500);
 function redrawPrint() {
   if (!S.token) { if (!$('#vLanding').hidden) renderPub(); return; }
   if (S.view === 'reports' && S.rep) paintRep(); else if (S.view === 'audit') drawAudit();
