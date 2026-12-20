@@ -142,6 +142,10 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 #vLanding #pRef:hover:not(:disabled){background:#eff6ff;border-color:#93c5fd;color:#1e40af}
 #vLanding #pTbl th{background:#eff6ff;color:#1e3a8a;border-bottom-color:#dbeafe}
 .or-sep{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:12.5px}.or-sep::before,.or-sep::after{content:'';flex:1;border-top:1px solid var(--line)}
+.dl{display:grid;grid-template-columns:minmax(120px,34%) 1fr;gap:12px 16px;margin:0}.dl dt{color:var(--mut);font-size:12.5px;padding-top:1px}.dl dd{margin:0;font-weight:500;overflow-wrap:anywhere;white-space:pre-wrap}
+.dl dt.dsep,.dl dd.dsep{padding-top:12px;border-top:1px solid var(--line)}
+@media (max-width:480px){.dl{grid-template-columns:1fr;gap:2px}.dl dd{margin-bottom:10px}.dl dt.dsep,.dl dd.dsep{border-top:0;padding-top:0}}
+.rt tbody tr{touch-action:manipulation}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -734,6 +738,7 @@ function crules(e, c, old) {
     if (old && old.role === 'Admin' && old.status === 'Active' && (c.role !== 'Admin' || c.status !== 'Active') && activeAdmins(id) < 1) throw verr('At least one active Admin is required.', 'role');
   }
   if (e === 'releases') {
+    if ((c.damage || 0) > c.quantity) throw verr('Damage cannot exceed the quantity released.', 'damage');
     var avail = stockOf(c.item_id, id);
     if (c.quantity > avail) throw verr('Insufficient warehouse stock. Available: ' + avail + '.', 'quantity');
     var others = sumBy('releases', c.barangay_id, c.item_id, ['quantity'], id);
@@ -1211,6 +1216,57 @@ if (window.visualViewport) {
 }
 $('#modal').addEventListener('focusin', function () { setTimeout(revealField, 300); });   // after the keyboard animates in
 function closeModal() { $('#modal').innerHTML = ''; }
+
+/* ---- Double-click (or double-tap) any table record to see its full details ---- */
+function detailModal(title, pairs, editInfo) {
+  var body = '<dl class="dl">' + pairs.map(function (p) { return '<dt' + (p.sep ? ' class="dsep"' : '') + '>' + esc(p.l) + '</dt><dd' + (p.sep ? ' class="dsep"' : '') + '>' + (p.h != null ? p.h : (p.v === '' || p.v == null ? '—' : esc(p.v))) + '</dd>'; }).join('') + '</dl>' +
+    '<div class="mf"><button class="btn sec" type="button" data-close>Close</button>' + (editInfo ? '<button class="btn pri" type="button" data-edit-e="' + esc(editInfo.e) + '" data-edit-id="' + esc(editInfo.id) + '">Edit</button>' : '') + '</div>';
+  modal(title, body);
+}
+function recordDetails(e, id) {
+  var r = rows(e).filter(function (x) { return x.id === id; })[0]; if (!r) return;
+  var sc = S.schema[e], p = S.perms[e], fields = cols(e);
+  sc.fields.forEach(function (f) { if (f.type === 'textarea' && fields.indexOf(f) < 0) fields = fields.concat(f); });
+  var pairs = fields.map(function (f) { return { l: f.label, h: f.type === 'textarea' ? (r[f.key] ? esc(r[f.key]) : '—') : cell(f, r).replace(/<span class="clip"[^>]*>(.*)<\/span>/, '$1') }; });
+  pairs.push({ l: 'Record ID', v: r.id, sep: true });
+  if (r.created_at) pairs.push({ l: 'Created', h: ft(r.created_at) + (r.created_by ? ' · ' + esc(r.created_by) : '') });
+  if (r.updated_at && r.updated_at !== r.created_at) pairs.push({ l: 'Last updated', h: ft(r.updated_at) + (r.updated_by ? ' · ' + esc(r.updated_by) : '') });
+  var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
+  detailModal(sc.one + ' details', pairs, p.u && !roUser ? { e: e, id: id } : null);
+}
+function cellDetails(tr) {   // summary tables (landing page, dashboard, reports): show the row's labelled values
+  var tbl = tr.closest('table'), heads = [].map.call(tbl.querySelectorAll('thead th'), function (h) { return h.textContent.replace(/[↕▲▼]/g, '').trim(); }), pairs = [], title = '';
+  [].forEach.call(tr.cells, function (c, i) {
+    if (c.classList.contains('act') || c.hasAttribute('colspan')) return;
+    var l = c.getAttribute('data-l') || heads[i] || ''; if (!l) return;
+    var v = c.textContent.replace(/\s+/g, ' ').trim(); if (!title) title = v;
+    pairs.push({ l: l, v: v });
+  });
+  if (pairs.length) detailModal(title || 'Record details', pairs);
+}
+var DETAIL_AT = 0, DETAIL_TR = null;   // the touch fallback and dblclick must not both open the same row
+function openRowDetails(target) {
+  var tr = target.closest && target.closest('tr'); if (!tr || tr.closest('#modal, thead, tfoot') || tr.classList.contains('grp') || tr.classList.contains('sub') || tr.classList.contains('pend')) return;
+  if (target.closest('button, a, input, select, textarea, label')) return;
+  if (!tr.closest('table.rt') || !tr.closest('#content, #vLanding') || (tr === DETAIL_TR && Date.now() - DETAIL_AT < 500)) return;
+  DETAIL_AT = Date.now(); DETAIL_TR = tr;
+  var sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges();
+  if (tr.hasAttribute('data-rid') && S.tbl) recordDetails(S.tbl.e, tr.getAttribute('data-rid'));
+  else if (tr.hasAttribute('data-ai') && S.auditSlice && S.auditSlice[+tr.getAttribute('data-ai')]) {
+    var x = S.auditSlice[+tr.getAttribute('data-ai')];
+    detailModal('Audit event', [{ l: 'Time', h: ft(x.time) }, { l: 'User', v: x.user }, { l: 'Role', v: x.role }, { l: 'Action', h: badge(x.action) }, { l: 'Module', v: x.entity }, { l: 'Record', v: x.record }, { l: 'Details', v: x.details }]);
+  } else if (!tr.querySelector('.empty')) cellDetails(tr);
+}
+document.addEventListener('dblclick', function (ev) { openRowDetails(ev.target); });
+var lastTap = { tr: null, t: 0 };   // double-tap fallback for touch screens that do not send dblclick
+document.addEventListener('touchend', function (ev) {
+  var tr = ev.target.closest && ev.target.closest('table.rt tbody tr'), now = Date.now();
+  if (tr && tr === lastTap.tr && now - lastTap.t < 350) { openRowDetails(ev.target); lastTap = { tr: null, t: 0 }; } else lastTap = { tr: tr, t: now };
+}, { passive: true });
+$('#modal').addEventListener('click', function (ev) {
+  var b = ev.target.closest('[data-edit-id]'); if (!b) return;
+  var e = b.getAttribute('data-edit-e'), id = b.getAttribute('data-edit-id'); closeModal(); openForm(e, id);
+});
 var typingTap = false;
 $('#modal').addEventListener('pointerdown', function () {
   var a = document.activeElement;
@@ -1281,7 +1337,7 @@ function cellText(f, r) {
 }
 function sidx(e, r) { return r._s || (r._s = cols(e).map(function (f) { return cellText(f, r); }).join(' ').toLowerCase()); }
 function cols(e) {
-  var list = S.schema[e].fields.filter(function (f) { return f.type !== 'textarea' && f.type !== 'password'; });
+  var list = S.schema[e].fields.filter(function (f) { return (f.type !== 'textarea' || (f.key === 'remarks' && (e === 'releases' || e === 'distributions'))) && f.type !== 'password'; });
   if (e === 'distributions') {
     var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
     list.forEach(function (f) {
@@ -1315,7 +1371,7 @@ function drawTable() {
     $('#tBody').innerHTML = '<table class="rt"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
       res.slice.map(function (r) {
         var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
-        return '<tr' + (r._pending ? ' class="pend"' : '') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
+        return '<tr' + (r._pending ? ' class="pend"' : ' data-rid="' + esc(r.id) + '"') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
           (act ? '<td class="no-print act" style="white-space:nowrap">' + (r._pending ? '<span class="badge b-mut"><span class="spinner"></span>Saving…</span>' :
             roUser ? '<span class="badge b-mut" title="Admin profile details and password can only be edited by an Admin">Admin only</span>' :
             (p.u ? '<button class="btn sec sm" data-act="edit" data-id="' + esc(r.id) + '">Edit</button> ' : '') + (p.d ? '<button class="btn dng-out sm" data-act="del" data-id="' + esc(r.id) + '">Delete</button>' : '')) + '</td>' : '') + '</tr>';
@@ -1492,9 +1548,9 @@ function drawAudit() {
   if (!$('#aBody') || !DB.audit) return;
   var q = ($('#aQ').value || '').toLowerCase().trim();
   var list = DB.audit.filter(function (x) { return !q || (x.user + ' ' + x.action + ' ' + x.entity + ' ' + x.details + ' ' + x.record).toLowerCase().indexOf(q) > -1; });
-  var res = pgSlice(list, S.auditPg);
+  var res = pgSlice(list, S.auditPg); S.auditSlice = res.slice;
   $('#aBody').innerHTML = res.slice.length ? '<table class="rt"><thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Module</th><th>Record</th><th>Details</th></tr></thead><tbody>' +
-    res.slice.map(function (x) { return '<tr><td data-l="Time" style="white-space:nowrap">' + ft(x.time) + '</td><td data-l="User">' + esc(x.user) + '</td><td data-l="Role">' + esc(x.role) + '</td><td data-l="Action">' + badge(x.action) + '</td><td data-l="Module">' + esc(x.entity) + '</td><td data-l="Record">' + esc(x.record) + '</td><td data-l="Details" style="max-width:360px;word-break:break-word">' + esc(x.details) + '</td></tr>'; }).join('') + '</tbody></table>' : emptyHtml('shield', 'No audit events found', 'Try clearing your filter or check back after staff activity.');
+    res.slice.map(function (x, i) { return '<tr data-ai="' + i + '"><td data-l="Time" style="white-space:nowrap">' + ft(x.time) + '</td><td data-l="User">' + esc(x.user) + '</td><td data-l="Role">' + esc(x.role) + '</td><td data-l="Action">' + badge(x.action) + '</td><td data-l="Module">' + esc(x.entity) + '</td><td data-l="Record">' + esc(x.record) + '</td><td data-l="Details" style="max-width:360px;word-break:break-word">' + esc(x.details) + '</td></tr>'; }).join('') + '</tbody></table>' : emptyHtml('shield', 'No audit events found', 'Try clearing your filter or check back after staff activity.');
   renderPager($('#aPager'), S.auditPg, res, drawAudit);
 }
 
