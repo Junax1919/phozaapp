@@ -146,6 +146,11 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .dl dt.dsep,.dl dd.dsep{padding-top:12px;border-top:1px solid var(--line)}
 @media (max-width:480px){.dl{grid-template-columns:1fr;gap:2px}.dl dd{margin-bottom:10px}.dl dt.dsep,.dl dd.dsep{border-top:0;padding-top:0}}
 .rt tbody tr{touch-action:manipulation}
+.rpt tbody tr.grp>td{background:#eef4ff;color:#1e3a8a;font-weight:700;border-top:1px solid #dbeafe;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rpt tbody tr.grp>td+td{font-weight:500;color:var(--mut)}
+.rpt tbody tr.sub>td{background:#f6f9ff;color:#0b2a5b;font-weight:600;border-top:1px dashed #bfdbfe;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rpt .rt td.rm{white-space:normal;min-width:160px;max-width:260px;overflow-wrap:anywhere}
+.fld.ro{background:var(--sec);cursor:default}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -282,6 +287,11 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
   .app{display:block}.content{padding:0;max-width:none}.card{box-shadow:none;border:0}.print-head{display:block}
   table{font-size:11px}th{position:static;background:#f4f4f5!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   @page{margin:14mm}
+  /* report tables must fit the sheet: wrap text instead of clipping the right-hand columns */
+  .rpt .tw{overflow:visible!important}
+  .rpt .rt{width:100%;table-layout:auto;font-size:10px}
+  .rpt .rt th,.rpt .rt td{padding:4px 6px;white-space:normal!important;position:static!important;box-shadow:none!important;max-width:none!important}
+  .rpt .rt tr{page-break-inside:avoid}.rpt .rt thead{display:table-header-group}
 }
 /* ---- v2: aligned topbar, responsive tables, pending rows, lively landing ---- */
 .topbar{display:block;position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
@@ -375,7 +385,7 @@ tr.pend{opacity:.6}tr.pend td{pointer-events:none}
         <div class="t-btns"><button class="btn ghost" id="pClear" type="button">Clear filters</button><button class="btn" id="pRef">Refresh</button></div>
       </div>
       <div class="tw"><table id="pTbl" class="rt"><thead><tr>
-        <th data-sort="barangay" aria-sort="none"><button type="button" class="th-sort">Barangay<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="item" aria-sort="none"><button type="button" class="th-sort">Goods / Item<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="delivery_date" aria-sort="none"><button type="button" class="th-sort">Delivery Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="delivered" aria-sort="none"><button type="button" class="th-sort">Qty Delivered<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="dist" aria-sort="none"><button type="button" class="th-sort">Distribution Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="claimed" aria-sort="none"><button type="button" class="th-sort">Claimed<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="unclaimed" aria-sort="none"><button type="button" class="th-sort">Unclaimed<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="damaged" aria-sort="none"><button type="button" class="th-sort">Damaged<span class="th-ar" aria-hidden="true">↕</span></button></th>
+        <th data-sort="barangay" aria-sort="none"><button type="button" class="th-sort">Barangay<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="item" aria-sort="none"><button type="button" class="th-sort">Goods / Item<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="delivery_date" aria-sort="none"><button type="button" class="th-sort">Delivery Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="delivered" aria-sort="none"><button type="button" class="th-sort">Qty Delivered<span class="th-ar" aria-hidden="true">↕</span></button></th><th data-sort="dist" aria-sort="none"><button type="button" class="th-sort">Distribution Date<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="claimed" aria-sort="none"><button type="button" class="th-sort">Claimed<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="unclaimed" aria-sort="none"><button type="button" class="th-sort">Return<span class="th-ar" aria-hidden="true">↕</span></button></th><th class="num" data-sort="damaged" aria-sort="none"><button type="button" class="th-sort">Damaged<span class="th-ar" aria-hidden="true">↕</span></button></th>
       </tr></thead><tbody id="pBody"></tbody><tfoot id="pFoot"></tfoot></table></div>
       <div id="pState"></div>
       <div class="pager no-print" id="pPager" hidden></div>
@@ -636,19 +646,20 @@ function aggCompute() {
     var k = b + '|' + i;
     if (!map[k]) {
       var B = bm[b] || {}, M = im[i] || {};
-      map[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '', delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, missing: 0, returned: 0, returned_dmg: 0 };
+      map[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '', delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, missing: 0, remarks: '', returned: 0, returned_dmg: 0 };
       (brgRows[b] || (brgRows[b] = [])).push(map[k]);
     }
     return map[k];
   }
   rows('deliveries').forEach(function (r) { delBy[r.item_id] = (delBy[r.item_id] || 0) + r.quantity; });
   rows('releases').forEach(function (r) { relBy[r.item_id] = (relBy[r.item_id] || 0) + r.quantity; var o = get(r.barangay_id, r.item_id); o.delivered += r.quantity; if (r.release_date > o.delivery_date) o.delivery_date = r.release_date; });
-  rows('distributions').forEach(function (r) { var o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; o.missing += r.missing || 0; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
+  rows('distributions').forEach(function (r) { var o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; o._d = 1; var rm = String(r.remarks || '').trim(); if (rm && ('; ' + o.remarks + '; ').indexOf('; ' + rm + '; ') < 0) o.remarks += (o.remarks ? '; ' : '') + rm; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
   rows('returns').forEach(function (r) {
     var o = get(r.barangay_id, r.item_id);
     retBy[r.item_id] = (retBy[r.item_id] || 0) + r.quantity; o.returned += r.quantity;
     dmgBy[r.item_id] = (dmgBy[r.item_id] || 0) + r.damaged_qty; o.returned_dmg += r.damaged_qty;
   });
+  Object.keys(map).forEach(function (k) { var o = map[k]; o.missing = o._d ? Math.max(0, o.delivered - o.claimed - o.unclaimed - o.damaged) : 0; delete o._d; });
   var list = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item); });
   var stock = rows('items').slice().reverse().map(function (m) { var d = delBy[m.id] || 0, rl = relBy[m.id] || 0, rt = retBy[m.id] || 0, dm = dmgBy[m.id] || 0; return { item: m.name, unit: m.unit, delivered: d, released: rl, returned: rt, damaged: dm, onHand: d - rl + rt }; });
   var keys = ['delivered', 'claimed', 'unclaimed', 'damaged', 'returned'];
@@ -692,6 +703,7 @@ function dupe(en, key, val, id) { val = String(val).toLowerCase(); return rows(e
 function cvalidate(e, rec, old) {
   var out = {};
   S.schema[e].fields.forEach(function (f) {
+    if (f.virtual || f.auto) return;   // calculated values
     if (f.type === 'password') {
       var p = String(rec.password || '');
       if (!old && !p) throw verr('Password is required for new users.', f.key);
@@ -742,13 +754,14 @@ function crules(e, c, old) {
     var avail = stockOf(c.item_id, id);
     if (c.quantity > avail) throw verr('Insufficient warehouse stock. Available: ' + avail + '.', 'quantity');
     var others = sumBy('releases', c.barangay_id, c.item_id, ['quantity'], id);
-    var used = Math.max(sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged', 'missing']), sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
+    var used = Math.max(sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty']));
     if (others + c.quantity < used) throw verr('Quantity is lower than what was already distributed/returned for this barangay.', 'quantity');
   }
   if (e === 'distributions' && S.perms.releases && S.perms.releases.r) {
-    var tot = c.claimed + c.unclaimed + c.damaged + (c.missing || 0), rel = sumBy('releases', c.barangay_id, c.item_id, ['quantity']);
-    var usedD = sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged', 'missing'], id);
+    var tot = c.claimed + c.unclaimed + c.damaged, rel = sumBy('releases', c.barangay_id, c.item_id, ['quantity']);
+    var usedD = sumBy('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged'], id);
     if (usedD + tot > rel) throw verr('Total exceeds the quantity released to this barangay (' + rel + '). Already recorded: ' + usedD + '.', 'claimed');
+    c.missing = rel - usedD - tot;   // Qty Delivered − Claimed − Return − Damage (and anything other records of this barangay/item already account for)
   }
   if (e === 'returns') {
     var relR = sumBy('releases', c.barangay_id, c.item_id, ['quantity']), ret = sumBy('returns', c.barangay_id, c.item_id, ['quantity', 'damaged_qty'], id), totR = c.quantity + c.damaged_qty;
@@ -771,7 +784,7 @@ function cdelCheck(e, row) {
   if ((e === 'deliveries' || e === 'returns') && stockOf(row.item_id, id) < 0) return 'Cannot delete: it would make warehouse stock negative.';
   if (e === 'releases') {
     var left = sumBy('releases', row.barangay_id, row.item_id, ['quantity'], id);
-    var dep = Math.max(sumBy('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged', 'missing']), sumBy('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
+    var dep = Math.max(sumBy('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
     if (left < dep) return 'Cannot delete: distribution/return records depend on this release.';
   }
   return '';
@@ -970,11 +983,11 @@ function renderPub() {
     }
     html += '<tr><td data-l="Barangay"><b>' + esc(r.barangay) + '</b></td><td data-l="Goods / Item">' + esc(r.item) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Qty Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' +
       (has ? fd(r.dist_date) : '<span class="badge ' + (r.schedule_date ? 'b-info' : 'b-mut') + '">' + (r.schedule_date ? 'Scheduled ' + fd(r.schedule_date) : 'Pending') + '</span>') + '</td>' +
-      '<td data-l="Claimed" class="num">' + (has ? n(r.claimed) : '—') + '</td><td data-l="Unclaimed" class="num">' + (has ? n(r.unclaimed) : '—') + '</td><td data-l="Damaged" class="num">' + (has ? n(r.damaged) : '—') + '</td></tr>';
+      '<td data-l="Claimed" class="num">' + (has ? n(r.claimed) : '—') + '</td><td data-l="Return" class="num">' + (has ? n(r.unclaimed) : '—') + '</td><td data-l="Damaged" class="num">' + (has ? n(r.damaged) : '—') + '</td></tr>';
     if (g.last === r) html += '<tr class="sub"><td>Subtotal</td><td colspan="2">' + gLabel(k) + '</td><td class="num">' + n(g.del) + '</td><td></td><td class="num">' + n(g.cl) + '</td><td class="num">' + n(g.un) + '</td><td class="num">' + n(g.dm) + '</td></tr>';
   });
   $('#pBody').innerHTML = html;
-  $('#pFoot').innerHTML = list.length ? '<tr><td>Grand Total</td><td colspan="2">' + list.length + ' record' + (list.length === 1 ? '' : 's') + '</td><td data-l="Qty Delivered" class="num">' + n(t.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(t.cl) + '</td><td data-l="Unclaimed" class="num">' + n(t.un) + '</td><td data-l="Damaged" class="num">' + n(t.dm) + '</td></tr>' : '';
+  $('#pFoot').innerHTML = list.length ? '<tr><td>Grand Total</td><td colspan="2">' + list.length + ' record' + (list.length === 1 ? '' : 's') + '</td><td data-l="Qty Delivered" class="num">' + n(t.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(t.cl) + '</td><td data-l="Return" class="num">' + n(t.un) + '</td><td data-l="Damaged" class="num">' + n(t.dm) + '</td></tr>' : '';
   var filtered = !!(item || brgy || f || to || q);
   var title = bad ? 'Date From is after Date End' : (f && f === to && !item && !brgy && !q ? 'No records for ' + fd(f) : (filtered ? 'No records match the selected filters' : 'No records yet'));
   var msg = bad ? 'Choose a start date that is on or before the end date.' : 'Data appears once packs are released to barangays and distribution is recorded.';
@@ -1337,12 +1350,12 @@ function cellText(f, r) {
 }
 function sidx(e, r) { return r._s || (r._s = cols(e).map(function (f) { return cellText(f, r); }).join(' ').toLowerCase()); }
 function cols(e) {
-  var list = S.schema[e].fields.filter(function (f) { return (f.type !== 'textarea' || (f.key === 'remarks' && (e === 'releases' || e === 'distributions'))) && f.type !== 'password'; });
+  var list = S.schema[e].fields.filter(function (f) { return (f.type !== 'textarea' || (f.key === 'remarks' && (e === 'releases' || e === 'distributions'))) && f.type !== 'password' && !f.virtual; });
   if (e === 'distributions') {
     var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
     list.forEach(function (f) {
       out.push(f);
-      if (f.key === lastQty) out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.claimed) || 0) + (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0) + (Number(r.missing) || 0); } });
+      if (f.key === lastQty) out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
     });
     return out;
   }
@@ -1383,7 +1396,20 @@ $('#content').addEventListener('click', function (ev) {
   var b = ev.target.closest('[data-act]'); if (!b || !S.tbl) return;
   if (b.getAttribute('data-act') === 'edit') openForm(S.tbl.e, b.getAttribute('data-id')); else openDelete(S.tbl.e, b.getAttribute('data-id'));
 });
+/* Calculated form fields (Distribution): Qty Delivered = total Quantity Released to the barangay for the item */
+function autoCalc(auto, g, exId) {
+  var rt = +g('unclaimed') || 0, dm = +g('damaged') || 0, cl = +g('claimed') || 0;
+  if (auto === 'total') return rt + dm;
+  var b = g('barangay_id'), i = g('item_id');
+  if (!b || !i || !(S.perms.releases && S.perms.releases.r)) return '';
+  var q = sumBy('releases', b, i, ['quantity']);
+  return auto === 'qty' ? q : q - sumBy('distributions', b, i, ['claimed', 'unclaimed', 'damaged'], exId) - cl - rt - dm;
+}
 function fieldHtml(f, row, draft) {
+  if (f.auto) {
+    var val = autoCalc(f.auto, function (k) { return draft && draft[k] !== undefined ? draft[k] : (row ? row[k] : ''); }, row && row.id);
+    return '<div class="fg"><label for="f_' + f.key + '">' + esc(f.label) + '</label><input class="fld ro" id="f_' + f.key + '" value="' + esc(val) + '" readonly tabindex="-1" aria-readonly="true"></div>';
+  }
   var v = draft && draft[f.key] !== undefined ? draft[f.key] : (row ? row[f.key] : (f.def !== undefined ? f.def : (f.type === 'date' ? today() : ''))); if (v == null) v = '';
   var id = 'f_' + f.key, lab = '<label for="' + id + '">' + esc(f.label) + (f.req ? ' <b class="rq">*</b>' : '') + '</label>', c;
   if (f.type === 'select' || f.type === 'ref') {
@@ -1405,6 +1431,14 @@ function openForm(e, id, draft, err) {
   }
   modal((row ? 'Edit ' : 'Add ') + sc.one, '<form id="frm" novalidate><div class="grid2">' + sc.fields.map(function (f) { return fieldHtml(f, row, draft); }).join('') + '</div><p class="err" id="fErr" role="alert"></p><div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri" id="fSave">' + (row ? 'Save changes' : 'Create') + '</button></div></form>', true, row ? 'Update record details and save changes.' : 'Fill out the required fields below.');
   if (err) $('#fErr').textContent = err;
+  if (sc.fields.some(function (f) { return f.auto; })) {
+    var refreshAuto = function () {
+      sc.fields.forEach(function (f) { if (f.auto) $('#f_' + f.key).value = autoCalc(f.auto, function (k) { var el = $('#f_' + k); return el ? el.value : ''; }, row && row.id); });
+    };
+    ['barangay_id', 'item_id', 'claimed', 'unclaimed', 'damaged'].forEach(function (k) {
+      var el = $('#f_' + k); if (el) { el.addEventListener('input', refreshAuto); el.addEventListener('change', refreshAuto); }
+    });
+  }
   $('#frm').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var rec = {}; if (row) rec.id = row.id;
@@ -1458,21 +1492,22 @@ function openBulk() {
 /* ---------------- Reports (printable) ---------------- */
 function renderReports() {
   $('#content').innerHTML = head('Reports', 'Generate and print official summaries instantly from live data.', '<button class="btn pri" id="rPrint" disabled>' + ic('print', 'inline-start') + 'Print report</button>') +
-    '<div class="card no-print"><div class="tools"><div class="t-col"><label for="rType">Report</label><select class="fld" id="rType"><option value="dist">Distribution Summary Report</option><option value="ledger">Warehouse Stock &amp; Movement Ledger</option></select></div><div class="t-col"><label for="rItem">Goods / Item</label><select class="fld" id="rItem"><option value="">All items</option>' + (S.lk.items || []).map(function (i) { return '<option value="' + esc(i.name) + '">' + esc(i.name) + '</option>'; }).join('') + '</select></div><div class="t-col"><label for="rFrom">From</label><input class="fld" type="date" id="rFrom"></div><div class="t-col"><label for="rTo">To</label><input class="fld" type="date" id="rTo"></div><button class="btn pri" id="rGo">Generate</button></div></div><div class="card" id="rOut" style="margin-top:var(--s4)">' + emptyHtml('file', 'No report generated', 'Choose a report and a period, then click Generate.') + '</div>';
+    '<div class="card no-print"><div class="tools"><div class="t-col"><label for="rType">Report</label><select class="fld" id="rType"><option value="dist">Distribution Summary Report</option><option value="ledger">Warehouse Stock &amp; Movement Ledger</option></select></div><div class="t-col"><label for="rItem">Goods / Item</label><select class="fld" id="rItem"><option value="">All items</option>' + (S.lk.items || []).map(function (i) { return '<option value="' + esc(i.name) + '">' + esc(i.name) + '</option>'; }).join('') + '</select></div><div class="t-col"><label for="rFrom">From</label><input class="fld" type="date" id="rFrom"></div><div class="t-col"><label for="rTo">To</label><input class="fld" type="date" id="rTo"></div><div class="t-col" id="rGrpCol"><label for="rGroup">Group by</label><select class="fld" id="rGroup"><option value="">No Grouping</option><option value="dist">Distribution Date</option><option value="delivery">Delivery Date</option></select></div><button class="btn pri" id="rGo">Generate</button></div></div><div class="card" id="rOut" style="margin-top:var(--s4)">' + emptyHtml('file', 'No report generated', 'Choose a report and a period, then click Generate.') + '</div>';
   S.rep = null;
+  $('#rType').addEventListener('change', function () { $('#rGrpCol').hidden = this.value !== 'dist'; });   // grouping applies to the Distribution Summary Report only
   $('#rPrint').onclick = function () { window.print(); };
   $('#rGo').onclick = function () {
-    var b = this, f = $('#rFrom').value, t = $('#rTo').value, type = $('#rType').value, item = $('#rItem').value;
+    var b = this, f = $('#rFrom').value, t = $('#rTo').value, type = $('#rType').value, item = $('#rItem').value, group = type === 'dist' ? $('#rGroup').value : '';
     if (f && t && f > t) { toast('“From” must not be after “To”.', 'err'); return; }
     S.rptPg.d.page = S.rptPg.s.page = S.rptPg.l.page = 1;
     if (canLocalAgg()) {
-      S.rep = { type: type, f: f, t: t, item: item, d: byItem(reportLocal(f, t), item) };
+      S.rep = { type: type, f: f, t: t, item: item, group: group, d: byItem(reportLocal(f, t), item) };
       paintRep(); $('#rPrint').disabled = false;
       return;
     }
     setBusy(b, true, 'Generating…'); $('#rOut').innerHTML = SKEL; $('#rPrint').disabled = true;
     api('reportData', S.token, f, t).then(function (d) {
-      S.rep = { type: type, f: f, t: t, item: item, d: byItem(d, item) };
+      S.rep = { type: type, f: f, t: t, item: item, group: group, d: byItem(d, item) };
       paintRep(); $('#rPrint').disabled = false;
     }).catch(fail).then(function () { setBusy(b, false); });
   };
@@ -1492,18 +1527,37 @@ function rptHead(title) {
   return '<div class="rh"><p class="rh-rep">Republic of the Philippines</p><p class="rh-city">City Government of Ozamiz</p><p class="rh-prog">PAMASKONG HANDOG 2026</p><h3 class="rh-title">' + esc(title) + '</h3></div>';
 }
 function rptFoot(d, f, t) {
-  return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Goods / Item: ' + esc(S.rep.item || 'All items') + ' · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + ' · Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p>';
+  return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Goods / Item: ' + esc(S.rep.item || 'All items') + (S.rep.group ? ' · Grouped by: ' + (S.rep.group === 'dist' ? 'Distribution Date' : 'Delivery Date') : '') + ' · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + ' · Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p>';
 }
 function rptDist(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Missing</th><th class="num">Returned</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
+  return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Goods / Item</th><th>Delivery Date</th><th class="num">Delivered</th><th>Distribution Date</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th class="num">Missing</th><th class="num">Returned</th><th>Remarks</th></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptDist() {
-  var d = S.rep.d, res = pgSlice(d.rows, S.rptPg.d), T = { de: 0, cl: 0, un: 0, dm: 0, mi: 0, re: 0 };
-  d.rows.forEach(function (r) { T.de += r.delivered; T.cl += r.claimed; T.un += r.unclaimed; T.dm += r.damaged; T.mi += r.missing || 0; T.re += r.returned; });
-  $('#rdB').innerHTML = res.slice.length ? res.slice.map(function (r) {
-    return '<tr><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Goods / Item">' + esc(r.item) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' + fd(r.dist_date) + '</td><td data-l="Claimed" class="num">' + n(r.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(r.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(r.damaged) + '</td><td data-l="Missing" class="num">' + n(r.missing || 0) + '</td><td data-l="Returned" class="num">' + n(r.returned) + '</td></tr>';
-  }).join('') : '<tr><td colspan="10"><div class="empty">No records in this period.</div></td></tr>';
-  $('#rdF').innerHTML = d.rows.length ? '<tr><td colspan="3">Total</td><td data-l="Delivered" class="num">' + n(T.de) + '</td><td></td><td data-l="Claimed" class="num">' + n(T.cl) + '</td><td data-l="Unclaimed" class="num">' + n(T.un) + '</td><td data-l="Damaged" class="num">' + n(T.dm) + '</td><td data-l="Missing" class="num">' + n(T.mi) + '</td><td data-l="Returned" class="num">' + n(T.re) + '</td></tr>' : '';
+  var d = S.rep.d, gk = S.rep.group === 'dist' ? 'dist_date' : S.rep.group === 'delivery' ? 'delivery_date' : '';
+  var list = !gk ? d.rows : d.rows.slice().sort(function (a, b) {   // oldest date first, undated last, then barangay and item
+    var x = a[gk] || '', y = b[gk] || '';
+    return x !== y ? (!x ? 1 : !y ? -1 : x < y ? -1 : 1) : a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item);
+  });
+  var res = pgSlice(list, S.rptPg.d), T = { de: 0, cl: 0, un: 0, dm: 0, mi: 0, re: 0 }, grp = {};
+  function add(o, r) { o.de += r.delivered; o.cl += r.claimed; o.un += r.unclaimed; o.dm += r.damaged; o.mi += r.missing || 0; o.re += r.returned; }
+  function sums(o) { return '<td class="num">' + n(o.de) + '</td><td></td><td class="num">' + n(o.cl) + '</td><td class="num">' + n(o.un) + '</td><td class="num">' + n(o.dm) + '</td><td class="num">' + n(o.mi) + '</td><td class="num">' + n(o.re) + '</td><td></td>'; }
+  list.forEach(function (r) {
+    add(T, r);
+    if (gk) { var g = grp[r[gk] || ''] = grp[r[gk] || ''] || { first: r, last: r, rows: 0, de: 0, cl: 0, un: 0, dm: 0, mi: 0, re: 0 }; g.last = r; g.rows++; add(g, r); }
+  });
+  var gLabel = function (k) { return k ? fd(k) : (gk === 'dist_date' ? 'No distribution date' : 'No delivery date'); };
+  var html = '', open = null;
+  res.slice.forEach(function (r) {
+    var k = r[gk] || '';
+    if (gk && open !== k) {
+      html += '<tr class="grp"><td>' + gLabel(k) + '</td><td colspan="10">' + grp[k].rows + ' record' + (grp[k].rows === 1 ? '' : 's') + (grp[k].first === r ? '' : ' · continued') + '</td></tr>';
+      open = k;
+    }
+    html += '<tr><td data-l="Barangay">' + esc(r.barangay) + '</td><td data-l="Goods / Item">' + esc(r.item) + '</td><td data-l="Delivery Date">' + fd(r.delivery_date) + '</td><td data-l="Delivered" class="num">' + n(r.delivered) + '</td><td data-l="Distribution Date">' + fd(r.dist_date) + '</td><td data-l="Claimed" class="num">' + n(r.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(r.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(r.damaged) + '</td><td data-l="Missing" class="num">' + n(r.missing || 0) + '</td><td data-l="Returned" class="num">' + n(r.returned) + '</td><td data-l="Remarks" class="rm">' + (r.remarks ? esc(r.remarks) : '—') + '</td></tr>';
+    if (gk && grp[k].last === r) html += '<tr class="sub"><td>Subtotal</td><td colspan="2">' + gLabel(k) + '</td>' + sums(grp[k]) + '</tr>';
+  });
+  $('#rdB').innerHTML = res.slice.length ? html : '<tr><td colspan="11"><div class="empty">No records in this period.</div></td></tr>';
+  $('#rdF').innerHTML = list.length ? '<tr><td colspan="3">' + (gk ? 'Grand Total' : 'Total') + '</td><td data-l="Delivered" class="num">' + n(T.de) + '</td><td></td><td data-l="Claimed" class="num">' + n(T.cl) + '</td><td data-l="Unclaimed" class="num">' + n(T.un) + '</td><td data-l="Damaged" class="num">' + n(T.dm) + '</td><td data-l="Missing" class="num">' + n(T.mi) + '</td><td data-l="Returned" class="num">' + n(T.re) + '</td><td></td></tr>' : '';
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
 function rptLedger(d, f, t) {
@@ -1588,25 +1642,59 @@ var SYNC = { v: null, timer: 0, busy: false, active: Date.now() };
 ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) { window.addEventListener(ev, function () { SYNC.active = Date.now(); }, { passive: true }); });
 function syncNext(ms) { clearTimeout(SYNC.timer); SYNC.timer = setTimeout(syncPoll, ms); }
 function syncPoll() {
-  var idle = Date.now() - SYNC.active > 180000;   // quiet pages poll less often
-  if (document.visibilityState !== 'visible' || SYNC.busy || (!S.token && $('#vLanding').hidden)) return syncNext(idle ? 20000 : 5000);
+  var idle = Date.now() - SYNC.active > 180000, gap = LIVE.ok ? (idle ? 60000 : 30000) : (idle ? 20000 : 3000);   // with the live channel, polling is only a safety net
+  if (document.visibilityState !== 'visible' || SYNC.busy || (!S.token && $('#vLanding').hidden)) return syncNext(gap);
   SYNC.busy = true;
   api('dataVersion').then(function (v) {
     if (SYNC.v === null || v === SYNC.v) { SYNC.v = v; return; }
     if (S.token && (!DB.ready || DB.loading || DB.refreshing || pendingW > 0)) return;   // retry on the next poll; do not miss it
     SYNC.v = v;
     if (S.token) { DB.auditDirty = true; revalidate(true); } else loadPub();
-  }).catch(noop).then(function () { SYNC.busy = false; syncNext(idle ? 20000 : 5000); });
+  }).catch(noop).then(function () { SYNC.busy = false; syncNext(gap); });
 }
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') syncNext(300); });
 syncNext(1500);
+
+/* ---- Live channel: the server pushes every change the moment it is saved (set LIVE_WS_URL after deploying realtime/worker.js) ---- */
+var LIVE_WS_URL = 'wss://phoza-live.junaxdmly.workers.dev/ws';   // the Worker in /realtime; leave '' to use polling only
+var LIVE = { ws: null, ok: false, tries: 0, ka: 0 };
+function liveConnect() {
+  if (!LIVE_WS_URL || LIVE.ws || !window.WebSocket) return;
+  var ws; try { ws = new WebSocket(LIVE_WS_URL); } catch (e) { return; }
+  LIVE.ws = ws;
+  ws.onopen = function () {
+    LIVE.ok = true; LIVE.tries = 0; clearInterval(LIVE.ka);
+    LIVE.ka = setInterval(function () { try { ws.send('ping'); } catch (e) {} }, 30000);
+    syncNext(200);   // catch up on anything missed while disconnected
+  };
+  ws.onmessage = function (ev) {
+    var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (!m || m.type !== 'data') return;
+    if (S.token) {   // staff: the signal says something changed; reload the lists
+      if (!DB.ready || DB.loading || DB.refreshing || pendingW > 0) return syncNext(400);   // busy: the poll picks it up in a moment
+      SYNC.v = m.v; DB.auditDirty = true; revalidate(true);
+    } else if (m.pub) {   // visitors: the new public report arrives with the message, so nothing has to be fetched
+      SYNC.v = m.v; S.pub = m.pub; pubSaveLocal(m.pub); renderPub();
+    } else loadPub();
+  };
+  ws.onclose = function () {
+    LIVE.ok = false; LIVE.ws = null; clearInterval(LIVE.ka);
+    setTimeout(liveConnect, Math.min(30000, 1000 * Math.pow(2, LIVE.tries++)));
+  };
+  ws.onerror = function () { try { ws.close(); } catch (e) {} };
+}
+liveConnect();
 function redrawPrint() {
   if (!S.token) { if (!$('#vLanding').hidden) renderPub(); return; }
   if (S.view === 'reports' && S.rep) paintRep(); else if (S.view === 'audit') drawAudit();
   else if (S.view === 'dashboard' && DB.ready && $('#dBrgyBody')) drawDashTables(agg()); else if (S.tbl && S.tbl.e === S.view) drawTable();
 }
-window.addEventListener('beforeprint', function () { S.printing = true; redrawPrint(); });
-window.addEventListener('afterprint', function () { S.printing = false; redrawPrint(); });
+/* the 11-column Distribution Summary Report opens the print dialog in landscape (the user can still change it) */
+window.addEventListener('beforeprint', function () {
+  S.printing = true; redrawPrint();
+  if (S.view === 'reports' && S.rep && S.rep.type === 'dist') { var st = document.createElement('style'); st.id = 'pgLand'; st.textContent = '@page{size:landscape;margin:14mm}'; document.head.appendChild(st); }
+});
+window.addEventListener('afterprint', function () { S.printing = false; redrawPrint(); var st = $('#pgLand'); if (st) st.remove(); });
 window.addEventListener('beforeunload', function (e) { if (pendingW > 0) { e.preventDefault(); e.returnValue = ''; } });
 
 /* Google sign-in: available only when served by Apps Script and configured on the server */
