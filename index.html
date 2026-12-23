@@ -987,7 +987,16 @@ function renderPub() {
     if (g.last === r) html += '<tr class="sub"><td>Subtotal</td><td colspan="2">' + gLabel(k) + '</td><td class="num">' + n(g.del) + '</td><td></td><td class="num">' + n(g.cl) + '</td><td class="num">' + n(g.un) + '</td><td class="num">' + n(g.dm) + '</td></tr>';
   });
   $('#pBody').innerHTML = html;
-  $('#pFoot').innerHTML = list.length ? '<tr><td>Grand Total</td><td colspan="2">' + list.length + ' record' + (list.length === 1 ? '' : 's') + '</td><td data-l="Qty Delivered" class="num">' + n(t.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(t.cl) + '</td><td data-l="Return" class="num">' + n(t.un) + '</td><td data-l="Damaged" class="num">' + n(t.dm) + '</td></tr>' : '';
+  // one Grand Total per good: items have different units, so their quantities are not added together
+  var gt = {};
+  list.forEach(function (r) {
+    var o = gt[r.item] = gt[r.item] || { rows: 0, del: 0, cl: 0, un: 0, dm: 0 };
+    o.rows++; o.del += r.delivered; o.cl += r.claimed; o.un += r.unclaimed; o.dm += r.damaged;
+  });
+  $('#pFoot').innerHTML = Object.keys(gt).sort(function (a, b) { return a.localeCompare(b); }).map(function (k) {
+    var o = gt[k];
+    return '<tr><td>Grand Total</td><td>' + esc(k) + '</td><td>' + o.rows + ' record' + (o.rows === 1 ? '' : 's') + '</td><td data-l="Qty Delivered" class="num">' + n(o.del) + '</td><td></td><td data-l="Claimed" class="num">' + n(o.cl) + '</td><td data-l="Return" class="num">' + n(o.un) + '</td><td data-l="Damaged" class="num">' + n(o.dm) + '</td></tr>';
+  }).join('');
   var filtered = !!(item || brgy || f || to || q);
   var title = bad ? 'Date From is after Date End' : (f && f === to && !item && !brgy && !q ? 'No records for ' + fd(f) : (filtered ? 'No records match the selected filters' : 'No records yet'));
   var msg = bad ? 'Choose a start date that is on or before the end date.' : 'Data appears once packs are released to barangays and distribution is recorded.';
