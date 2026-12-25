@@ -157,6 +157,9 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .colrow{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;font-size:13.5px;cursor:pointer}.colrow:hover{background:var(--sec)}.colrow input{width:16px;height:16px;accent-color:var(--pri);flex:none}.colrow.lock{opacity:.6;cursor:default}
 .colpop .btn{width:100%;margin-top:6px}
 .rpt .badge{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#vApp #tBody tbody tr.grp>td{background:#eef4ff;color:#1e3a8a;font-weight:700;border-top:1px solid #dbeafe}
+#vApp #tBody tbody tr.grp>td+td{font-weight:500;color:var(--mut)}
+#vApp #tBody tbody tr.grp:hover>td{background:#eef4ff}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -1385,25 +1388,78 @@ function renderEntity(e) {
   if ($('#bBulk')) $('#bBulk').onclick = openBulk;
   $('#tRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
   $('#tQ').addEventListener('input', debounce(function () { if (!S.tbl) return; S.tbl.q = $('#tQ').value.toLowerCase().trim(); S.tbl.page = 1; drawTable(); }, 60));
+  if (e === 'releases') initRelTools();
   drawTable();
+}
+/* ---- Warehouse Releases: filters, stat cards and grouping by Release Date ---- */
+function relView(T) {   // releases after the Goods / Item and Date From–To filters
+  return rows('releases').filter(function (r) { return (!T.item || r.item_id === T.item) && (!T.from || r.release_date >= T.from) && (!T.to || r.release_date <= T.to); });
+}
+function drawRelStats(T) {
+  var el = $('#rlKpis'); if (!el) return;
+  var tot = function (list, f) { return list.reduce(function (t, r) { return t + (+r[f] || 0); }, 0); };
+  var rel = relView(T);
+  var supplied = tot(rows('deliveries').filter(function (r) { return (!T.item || r.item_id === T.item) && (!T.from || r.delivery_date >= T.from) && (!T.to || r.delivery_date <= T.to); }), 'quantity');
+  var onHand = rows('items').filter(function (i) { return !T.item || i.id === T.item; }).reduce(function (t, i) { return t + stockOf(i.id); }, 0);   // current balance, not limited by dates
+  var K = [['Delivered by Supplier', supplied, 'box', 'Received by GSO'], ['Released to Barangays', tot(rel, 'quantity'), 'truck', 'Hauled for distribution'],
+    ['Warehouse On-Hand', onHand, 'layers', 'Current balance · In − Out + Return'], ['Damaged Goods', tot(rel, 'damage'), 'alert', 'Damaged during hauling']];
+  el.innerHTML = K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + n(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('');
+}
+function groupRows(slice, T, list, colN, rowFn) {
+  if (!(T.group && T.e === 'releases')) return slice.map(rowFn).join('');
+  var cnt = {}, first = {}, html = '', open = null;
+  list.forEach(function (r) { var k = r.release_date || ''; cnt[k] = (cnt[k] || 0) + 1; if (!(k in first)) first[k] = r; });
+  slice.forEach(function (r) {
+    var k = r.release_date || '';
+    if (open !== k) {
+      html += '<tr class="grp"><td>' + (k ? fd(k) : 'No release date') + '</td><td colspan="' + (colN - 1) + '">' + cnt[k] + ' record' + (cnt[k] === 1 ? '' : 's') + (first[k] === r ? '' : ' · continued') + '</td></tr>';
+      open = k;
+    }
+    html += rowFn(r);
+  });
+  return html;
+}
+function initRelTools() {
+  var T = S.tbl, items = rows('items').slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+  $('#content .card').insertAdjacentHTML('beforebegin', '<div class="kpis no-print" id="rlKpis"></div>');
+  $('#tCount').insertAdjacentHTML('beforebegin',
+    '<div class="t-col"><label for="rlItem">Goods / Item</label><select class="fld" id="rlItem"><option value="">All items</option>' + items.map(function (i) { return '<option value="' + esc(i.id) + '">' + esc(i.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="t-col"><label for="rlFrom">Date From</label><input class="fld" type="date" id="rlFrom"></div>' +
+    '<div class="t-col"><label for="rlTo">Date To</label><input class="fld" type="date" id="rlTo"></div>' +
+    '<div class="t-col"><label for="rlGroup">Group by</label><select class="fld" id="rlGroup"><option value="">No Grouping</option><option value="date">Release Date</option></select></div>' +
+    '<button class="btn ghost" type="button" id="rlClear">Clear filters</button>');
+  function read() {
+    T.item = $('#rlItem').value; T.from = $('#rlFrom').value; T.to = $('#rlTo').value; T.group = $('#rlGroup').value;
+    $('#rlFrom').max = T.to || ''; $('#rlTo').min = T.from || ''; T.page = 1; drawTable();
+  }
+  ['#rlItem', '#rlFrom', '#rlTo', '#rlGroup'].forEach(function (q) { $(q).addEventListener('change', read); });
+  $('#rlClear').addEventListener('click', function () { $('#rlItem').value = $('#rlFrom').value = $('#rlTo').value = $('#rlGroup').value = ''; read(); });
 }
 function drawTable() {
   var T = S.tbl; if (!T || !$('#tBody')) return;
   var e = T.e, p = S.perms[e], C = cols(e), all = rows(e);
-  var list = T.q ? all.filter(function (r) { return sidx(e, r).indexOf(T.q) > -1; }) : all;
+  var base = e === 'releases' ? relView(T) : all;
+  var list = T.q ? base.filter(function (r) { return sidx(e, r).indexOf(T.q) > -1; }) : base;
+  if (e === 'releases') {
+    drawRelStats(T);
+    if (T.group) list = list.slice().sort(function (a, b) {   // latest release date first, undated last
+      var x = a.release_date || '', y = b.release_date || '';
+      return x === y ? 0 : !x ? 1 : !y ? -1 : x < y ? 1 : -1;
+    });
+  }
   var res = pgSlice(list, T), act = p.u || p.d;
   $('#tCount').textContent = list.length + ' record' + (list.length === 1 ? '' : 's');
   if (!res.slice.length) {
     $('#tBody').innerHTML = emptyHtml('inbox', all.length ? 'No matching records' : 'No records yet', all.length ? 'Try adjusting your search filter.' : (p.c ? 'Click “Add” above to create the first record.' : 'Records will appear here once added.'));
   } else {
     $('#tBody').innerHTML = '<table class="rt"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
-      res.slice.map(function (r) {
+      groupRows(res.slice, T, list, C.length + (act ? 1 : 0), function (r) {
         var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
         return '<tr' + (r._pending ? ' class="pend"' : ' data-rid="' + esc(r.id) + '"') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
           (act ? '<td class="no-print act" style="white-space:nowrap">' + (r._pending ? '<span class="badge b-mut"><span class="spinner"></span>Saving…</span>' :
             roUser ? '<span class="badge b-mut" title="Admin profile details and password can only be edited by an Admin">Admin only</span>' :
             (p.u ? '<button class="btn sec sm" data-act="edit" data-id="' + esc(r.id) + '">Edit</button> ' : '') + (p.d ? '<button class="btn dng-out sm" data-act="del" data-id="' + esc(r.id) + '">Delete</button>' : '')) + '</td>' : '') + '</tr>';
-      }).join('') + '</tbody></table>';
+      }) + '</tbody></table>';
   }
   renderPager($('#tPager'), T, res, drawTable);
 }
