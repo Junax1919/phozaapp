@@ -48,14 +48,18 @@ const ENTITIES = {
     F('hauling_lead', 'Hauling Team Lead', 'text', true),
     F('vehicle', 'Vehicle / Plate No.', 'text', false),
     F('status', 'Status', 'select', true, { opts: ['Released', 'Unloaded at Barangay'], def: 'Released' }),
+    F('damage', 'Damage', 'number', true, { def: 0, appended: true }),   // sheet column is added at the end so existing rows stay aligned
     F('remarks', 'Remarks', 'textarea', false)] },
   distributions: { sheet: 'Distributions', label: 'Barangay Distribution', one: 'Distribution Record', prefix: 'DST', fields: [
     F('dist_date', 'Distribution Date', 'date', true),
     F('barangay_id', 'Barangay', 'ref', true, { ref: 'barangays' }),
     F('item_id', 'Goods / Item', 'ref', true, { ref: 'items' }),
+    F('qty_delivered', 'Qty Delivered', 'number', false, { virtual: true, auto: 'qty' }),   // shown in the form only: total Quantity Released to this barangay
     F('claimed', 'Claimed', 'number', true),
-    F('unclaimed', 'Unclaimed', 'number', true),
+    F('unclaimed', 'Return', 'number', true),   // stored in the existing "unclaimed" column
     F('damaged', 'Damaged', 'number', true),
+    F('missing', 'Missing', 'number', false, { auto: 'missing', appended: true }),   // calculated on save; sheet column is added at the end so existing rows stay aligned
+    F('total', 'Total', 'number', false, { virtual: true, auto: 'total' }),   // Return + Damage, form only
     F('team_lead', 'Distribution Team Lead', 'text', true),
     F('remarks', 'Remarks', 'textarea', false)] },
   returns: { sheet: 'Returns', label: 'Returns to Warehouse', one: 'Return', prefix: 'RET', fields: [
@@ -126,6 +130,7 @@ const POST_API = {
   audit: audit,
   bootstrap: bootstrap,
   ping: ping,
+  dataVersion: dataVersion,
   googleTokenLogin: googleTokenLogin
 };
 
@@ -192,6 +197,34 @@ function resetAdminPassword() {
   Logger.log('New admin password: ' + pw);
 }
 
+/* ---------- One-time data reset before final encoding ----------
+ * Editor only: set Script Property ALLOW_DATA_RESET = yes, then run resetData.
+ * Backs up the spreadsheet, then empties every data sheet except those in KEEP. */
+function resetData() {
+  const KEEP = ['users'];   // add 'barangays', 'items' here to keep those lists too
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ALLOW_DATA_RESET') !== 'yes') throw new Error('Not allowed.');
+  props.deleteProperty('ALLOW_DATA_RESET');
+
+  locked_(() => {
+    const names = Object.keys(ENTITIES).filter(k => KEEP.indexOf(k) < 0).map(k => ENTITIES[k].sheet).concat('Audit');
+    const sheets = names.map(sheet_);   // resolve all first, so a missing sheet stops the reset before anything is cleared
+    const ss = sheets[0].getParent();
+    const backup = ss.copy(ss.getName() + ' BACKUP ' + Utilities.formatDate(new Date(), 'Asia/Manila', 'yyyy-MM-dd HHmm'));
+    Logger.log('Backup created: ' + backup.getUrl());
+    sheets.forEach(sh => {
+      const rows = sh.getLastRow() - 1;
+      if (rows > 0) sh.getRange(2, 1, rows, sh.getMaxColumns()).clearContent();
+    });
+    SpreadsheetApp.flush();
+    bust_();
+    Object.keys(ENTITIES).forEach(evBump_);
+    audit_({ username: 'setup', role: '-' }, 'RESET', 'system', '', 'Data cleared for final encoding');
+    Logger.log('Cleared: ' + names.join(', '));
+  });
+  flushLive_();
+}
+
 /* ---------- Public API (no auth): aggregated landing-page report ---------- */
 function publicReport() {
   return wrap_(() => {
@@ -203,8 +236,6 @@ function publicReport() {
       rows: a.rows.map(r => ({ item: r.item, unit: r.unit, barangay: r.barangay, schedule_date: r.schedule_date,
         delivery_date: r.delivery_date, delivered: r.delivered, dist_date: r.dist_date,
         claimed: r.claimed, unclaimed: r.unclaimed, damaged: r.damaged })),
-      // landing-page filters + "Stocks On-Hand" card (aggregated figures only)
-      stock: a.stock.map(x => ({ item: x.item, unit: x.unit, onHand: x.onHand })),
       barangays: a.brgy.map(b => b.name)
     };
     c.put(APP.PUB_KEY, JSON.stringify(out), APP.PUB_TTL);
@@ -404,6 +435,10 @@ function bootstrap(token) {
 
 function ping() { return { ok: true, data: Date.now() }; }
 
+/** Data version for live sync: bust_() renews it on every create / update / delete, so it changes exactly when data does.
+ *  One cache read and no data, so every open page can poll it every few seconds. */
+function dataVersion() { return wrap_(() => cv_()); }
+
 /** Keeps caches hot so visitors rarely hit a cold start. Run installTriggers() once. */
 function warm() {
   try { Object.keys(ENTITIES).forEach(e => listRows_(e)); publicReport(); } catch (e) { console.error(e); }
@@ -415,7 +450,7 @@ function installTriggers() {
   Logger.log('Cache warm-up trigger installed (every 5 minutes).');
 }
 
-function clearCache() { bust_(); Object.keys(ENTITIES).forEach(evBump_); Logger.log('Caches cleared.'); }
+function clearCache() { bust_(); Object.keys(ENTITIES).forEach(evBump_); flushLive_(); Logger.log('Caches cleared.'); }
 
 function save(token, entity, rec) {
   return api_(token, s => {
@@ -541,6 +576,7 @@ function audit(token, limit) {
 function validate_(entity, rec, old) {
   const out = {};
   ENTITIES[entity].fields.forEach(f => {
+    if (f.virtual || f.auto) return;   // calculated values are never taken from the request
     if (f.type === 'password') {
       const p = String(rec.password || '');
       if (!old && !p) throw new Error('Password is required for new users.');
@@ -587,6 +623,7 @@ function rules_(entity, c, old, s) {
     if (old && old.role === RA && old.status === 'Active' && (c.role !== RA || c.status !== 'Active') && activeAdmins_(id) < 1) throw new Error('At least one active Admin is required.');
   }
   if (entity === 'releases') {
+    if ((c.damage || 0) > c.quantity) throw new Error('Damage cannot exceed the quantity released.');
     const avail = stock_(c.item_id, id);
     if (c.quantity > avail) throw new Error('Insufficient warehouse stock. Available: ' + avail + '.');
     const others = sumBy_('releases', c.barangay_id, c.item_id, ['quantity'], id);
@@ -598,6 +635,7 @@ function rules_(entity, c, old, s) {
     const rel = sumBy_('releases', c.barangay_id, c.item_id, ['quantity']);
     const used = sumBy_('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged'], id);
     if (used + tot > rel) throw new Error('Total exceeds the quantity released to this barangay (' + rel + '). Already recorded: ' + used + '.');
+    c.missing = rel - used - tot;   // Qty Delivered − Claimed − Return − Damage (and anything other records of this barangay/item already account for)
   }
   if (entity === 'returns') {
     const rel = sumBy_('releases', c.barangay_id, c.item_id, ['quantity']);
@@ -635,7 +673,7 @@ function aggregate_() {
     if (!rows[k]) {
       const B = bm[b] || {}, M = im[i] || {};
       rows[k] = { barangay_id: b, barangay: B.name || '(removed)', schedule_date: B.schedule_date || '', item_id: i, item: M.name || '(removed)', unit: M.unit || '',
-        delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, returned: 0, returned_dmg: 0 };
+        delivery_date: '', delivered: 0, dist_date: '', claimed: 0, unclaimed: 0, damaged: 0, missing: 0, remarks: '', returned: 0, returned_dmg: 0 };
       (brgyRows[b] || (brgyRows[b] = [])).push(rows[k]);
     }
     return rows[k];
@@ -645,12 +683,13 @@ function aggregate_() {
     relByItem[r.item_id] = (relByItem[r.item_id] || 0) + r.quantity;
     const o = get(r.barangay_id, r.item_id); o.delivered += r.quantity; if (r.release_date > o.delivery_date) o.delivery_date = r.release_date;
   });
-  readAll_('distributions').forEach(r => { const o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
+  readAll_('distributions').forEach(r => { const o = get(r.barangay_id, r.item_id); o.claimed += r.claimed; o.unclaimed += r.unclaimed; o.damaged += r.damaged; o._d = 1; const rm = String(r.remarks || '').trim(); if (rm && ('; ' + o.remarks + '; ').indexOf('; ' + rm + '; ') < 0) o.remarks += (o.remarks ? '; ' : '') + rm; if (r.dist_date > o.dist_date) o.dist_date = r.dist_date; });
   readAll_('returns').forEach(r => {
     const o = get(r.barangay_id, r.item_id);
     retByItem[r.item_id] = (retByItem[r.item_id] || 0) + r.quantity; o.returned += r.quantity;
     dmgByItem[r.item_id] = (dmgByItem[r.item_id] || 0) + r.damaged_qty; o.returned_dmg += r.damaged_qty;
   });
+  Object.keys(rows).forEach(k => { const o = rows[k]; o.missing = o._d ? Math.max(0, o.delivered - o.claimed - o.unclaimed - o.damaged) : 0; delete o._d; });
   const list = Object.keys(rows).map(k => rows[k]).sort((a, b) => a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item));
 
   const stock = readAll_('items').map(m => {
@@ -708,7 +747,7 @@ function cols_(entity) {
   if (COLS_[entity]) return COLS_[entity];
   const E = ENTITIES[entity];
   // Columns are positional: fields added after go-live ({ appended: true }) go last so existing rows stay aligned.
-  const stored = E.fields.filter(f => f.type !== 'password'), keys = list => list.map(f => f.key);
+  const stored = E.fields.filter(f => f.type !== 'password' && !f.virtual), keys = list => list.map(f => f.key);
   COLS_[entity] = ['id'].concat(keys(stored.filter(f => !f.appended)), entity === 'users' ? ['salt', 'hash'] : [], SYS_COLS, keys(stored.filter(f => f.appended)));
   return COLS_[entity];
 }
@@ -823,7 +862,23 @@ function wrap_(fn) {
   catch (e) { if (e.message !== 'SESSION_EXPIRED') console.error(e.stack || e); return { ok: false, error: e.message }; }
 }
 
-function api_(token, fn) { return wrap_(() => fn(auth_(token))); }
+function api_(token, fn) { const r = wrap_(() => fn(auth_(token))); flushLive_(); return r; }
+
+/* ---------- Live channel (optional Cloudflare Worker, see realtime/README.md) ----------
+ * After a change is saved, the new public report and a version signal are pushed to every open browser.
+ * Needs Script Properties LIVE_PUBLISH_URL and LIVE_SECRET; without them the app keeps using polling. */
+let LIVE_DIRTY_ = false;
+function flushLive_() {
+  if (!LIVE_DIRTY_) return;
+  LIVE_DIRTY_ = false;
+  try {
+    const p = PropertiesService.getScriptProperties(), url = p.getProperty('LIVE_PUBLISH_URL'), secret = p.getProperty('LIVE_SECRET');
+    if (!url || !secret) return;
+    const r = publicReport();   // also warms the cache, so a browser that reloads right now is served instantly
+    UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + secret }, muteHttpExceptions: true,
+      payload: JSON.stringify({ type: 'data', v: cv_(), pub: r && r.ok ? r.data : null }) });
+  } catch (e) { console.error(e); }   // a failed push never fails the save; clients fall back to polling
+}
 
 function locked_(fn) {
   const lock = LockService.getScriptLock();
@@ -881,6 +936,7 @@ function bust_() {
   CV_ = Utilities.getUuid().slice(0, 8);
   c.put('cv2', CV_, 21600);
   c.remove(APP.PUB_KEY);
+  LIVE_DIRTY_ = true;
 }
 function ev_(entity) {
   if (EV_[entity]) return EV_[entity];

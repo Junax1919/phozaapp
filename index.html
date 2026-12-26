@@ -160,6 +160,8 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 #vApp #tBody tbody tr.grp>td{background:#eef4ff;color:#1e3a8a;font-weight:700;border-top:1px solid #dbeafe}
 #vApp #tBody tbody tr.grp>td+td{font-weight:500;color:var(--mut)}
 #vApp #tBody tbody tr.grp:hover>td{background:#eef4ff}
+.can-drag{cursor:grab}
+.can-drag.dragging,.can-drag.dragging *{cursor:grabbing!important;user-select:none!important}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -1255,6 +1257,7 @@ function detailModal(title, pairs, editInfo) {
   modal(title, body);
 }
 function recordDetails(e, id) {
+  if (e === 'distributions') DPAIR = buildDPair();
   var r = rows(e).filter(function (x) { return x.id === id; })[0]; if (!r) return;
   var sc = S.schema[e], p = S.perms[e], fields = cols(e);
   sc.fields.forEach(function (f) { if (f.type === 'textarea' && fields.indexOf(f) < 0) fields = fields.concat(f); });
@@ -1349,6 +1352,7 @@ function renderDash() {
 /* ---------------- Generic CRUD module ---------------- */
 function lkName(ref, id) { return (LKM[ref] && LKM[ref][id]) || '(removed)'; }
 function cell(f, r) {
+  if (f.html) return f.html(r);
   if (f.calc) return '<b>' + n(f.calc(r)) + '</b>';
   var v = r[f.key];
   if (f.type === 'ref') return esc(lkName(f.ref, v));
@@ -1360,6 +1364,7 @@ function cell(f, r) {
   return v.length > 26 ? '<span class="clip" title="' + esc(v) + '">' + esc(v) + '</span>' : esc(v);
 }
 function cellText(f, r) {
+  if (f.html) return '';   // depends on other records, so it is not part of the cached search text
   if (f.calc) return String(f.calc(r));
   var v = r[f.key];
   if (f.type === 'ref') return LKM[f.ref] && LKM[f.ref][v] || '';
@@ -1373,7 +1378,10 @@ function cols(e) {
     var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
     list.forEach(function (f) {
       out.push(f);
-      if (f.key === lastQty) out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
+      if (f.key === lastQty) {
+        out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
+        out.push({ key: '_collect', label: 'Collectables', type: 'status', html: function (r) { return collectBadge(collectOfDist(r)); } });
+      }
     });
     return out;
   }
@@ -1389,6 +1397,7 @@ function renderEntity(e) {
   $('#tRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
   $('#tQ').addEventListener('input', debounce(function () { if (!S.tbl) return; S.tbl.q = $('#tQ').value.toLowerCase().trim(); S.tbl.page = 1; drawTable(); }, 60));
   if (e === 'releases') initRelTools();
+  if (e === 'distributions') initDistTools();
   drawTable();
 }
 /* ---- Warehouse Releases: filters, stat cards and grouping by Release Date ---- */
@@ -1404,6 +1413,73 @@ function drawRelStats(T) {
   var K = [['Delivered by Supplier', supplied, 'box', 'Received by GSO'], ['Released to Barangays', tot(rel, 'quantity'), 'truck', 'Hauled for distribution'],
     ['Warehouse On-Hand', onHand, 'layers', 'Current balance · In − Out + Return'], ['Damaged Goods', tot(rel, 'damage'), 'alert', 'Damaged during hauling']];
   el.innerHTML = K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + n(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('');
+}
+/* ---- Barangay Distribution: Collectables status (same rules as the Distribution Summary Report) ---- */
+var DPAIR = null;
+function buildDPair() {   // released and distributed totals for every barangay / item
+  var P = {}, k = function (r) { return r.barangay_id + '|' + r.item_id; }, get = function (r) { return P[k(r)] = P[k(r)] || { del: 0, c: 0, u: 0, g: 0 }; };
+  rows('releases').forEach(function (r) { get(r).del += +r.quantity || 0; });
+  rows('distributions').forEach(function (r) { var a = get(r); a.c += +r.claimed || 0; a.u += +r.unclaimed || 0; a.g += +r.damaged || 0; });
+  return P;
+}
+function collectOfDist(r) {
+  if (!(S.perms.releases && S.perms.releases.r)) return 'pending';   // needs the released quantity
+  var a = (DPAIR || (DPAIR = buildDPair()))[r.barangay_id + '|' + r.item_id] || { del: 0, c: 0, u: 0, g: 0 };
+  return collectInfo({ delivered: a.del, claimed: a.c, unclaimed: a.u, damaged: a.g, missing: Math.max(0, a.del - a.c - a.u - a.g), dist_date: r.dist_date }).s;
+}
+
+/* ---- Barangay Distribution: stat cards and Goods / Item, Barangay, Team Lead filters ---- */
+function distView(T) {   // distribution records after the three filters (the search box narrows the table further)
+  return rows('distributions').filter(function (r) { return (!T.item || r.item_id === T.item) && (!T.brgy || r.barangay_id === T.brgy) && (!T.lead || r.team_lead === T.lead) && (!T.stat || collectOfDist(r) === T.stat); });
+}
+function drawDistStats(T) {
+  var el = $('#dsKpis'); if (!el) return;
+  var d = distView(T), sum = function (list, f) { return list.reduce(function (t, r) { return t + (+r[f] || 0); }, 0); };
+  var canRel = !!(S.perms.releases && S.perms.releases.r), pairs = {}, key = function (r) { return r.barangay_id + '|' + r.item_id; };
+  d.forEach(function (r) { pairs[key(r)] = 1; });
+  var released = null, missing = null;
+  if (canRel) {
+    var rel = rows('releases').filter(function (r) { return (!T.item || r.item_id === T.item) && (!T.brgy || r.barangay_id === T.brgy) && (!T.lead || pairs[key(r)]); });
+    released = sum(rel, 'quantity');
+    var relBy = {}, accBy = {};   // Missing = released − claimed − return − damaged, for each barangay / item that has distribution records
+    rows('releases').forEach(function (r) { relBy[key(r)] = (relBy[key(r)] || 0) + (+r.quantity || 0); });
+    rows('distributions').forEach(function (r) { accBy[key(r)] = (accBy[key(r)] || 0) + (+r.claimed || 0) + (+r.unclaimed || 0) + (+r.damaged || 0); });
+    missing = Object.keys(pairs).reduce(function (t, k) { return t + Math.max(0, (relBy[k] || 0) - (accBy[k] || 0)); }, 0);
+  }
+  var v = function (x) { return x === null ? '—' : n(x); };
+  var K = [['Total Goods Released', released, 'truck', 'Delivered to barangays'], ['Total Claimed', sum(d, 'claimed'), 'check', 'Received by beneficiaries'],
+    ['Total Return', sum(d, 'unclaimed'), 'inbox', 'Unclaimed goods returned'], ['Total Damaged', sum(d, 'damaged'), 'alert', 'Damaged goods'],
+    ['Total Missing', missing, 'pin', 'Unaccounted for, where distribution is recorded']];
+  el.innerHTML = K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + v(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('');
+}
+function setOptsKV(sel, pairs, allLabel) {   // [[value, label], …], keeps the current choice when it still exists
+  var sg = pairs.map(function (x) { return x[0] + '\u0002' + x[1]; }).join('\u0001'); if (sel.getAttribute('data-sig') === sg) return;
+  var cur = sel.value; sel.setAttribute('data-sig', sg);
+  sel.innerHTML = '<option value="">' + esc(allLabel) + '</option>' + pairs.map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join('');
+  sel.value = pairs.some(function (x) { return x[0] === cur; }) ? cur : '';
+}
+function syncDistFilters(T) {   // options follow the data, so new barangays, goods and team leads appear without a reload
+  var byName = function (a, b) { return String(a[1]).localeCompare(String(b[1])); };
+  setOptsKV($('#dsItem'), rows('items').map(function (i) { return [i.id, i.name]; }).sort(byName), 'All items');
+  setOptsKV($('#dsBrgy'), rows('barangays').map(function (b) { return [b.id, b.name]; }).sort(byName), 'All barangays');
+  setOptsKV($('#dsLead'), uniqSorted(rows('distributions').map(function (r) { return r.team_lead; })).map(function (x) { return [x, x]; }), 'All team leads');
+  if (T.item !== $('#dsItem').value) T.item = $('#dsItem').value;
+  if (T.brgy !== $('#dsBrgy').value) T.brgy = $('#dsBrgy').value;
+  if (T.lead !== $('#dsLead').value) T.lead = $('#dsLead').value;
+  T.stat = $('#dsStat').value;
+}
+function initDistTools() {
+  var T = S.tbl;
+  $('#content .card').insertAdjacentHTML('beforebegin', '<div class="kpis no-print" id="dsKpis"></div>');
+  $('#tCount').insertAdjacentHTML('beforebegin',
+    '<div class="t-col"><label for="dsItem">Goods / Item</label><select class="fld" id="dsItem"></select></div>' +
+    '<div class="t-col"><label for="dsBrgy">Barangay</label><select class="fld" id="dsBrgy"></select></div>' +
+    '<div class="t-col"><label for="dsLead">Distribution Team Lead</label><select class="fld" id="dsLead"></select></div>' +
+    '<div class="t-col"><label for="dsStat">Collectable / Collected</label><select class="fld" id="dsStat"><option value="">All records</option><option value="collectable">Collectable only</option><option value="collected">Collected only</option></select></div>' +
+    '<button class="btn ghost" type="button" id="dsClear">Clear filters</button>');
+  function read() { T.item = $('#dsItem').value; T.brgy = $('#dsBrgy').value; T.lead = $('#dsLead').value; T.stat = $('#dsStat').value; T.page = 1; drawTable(); }
+  ['#dsItem', '#dsBrgy', '#dsLead', '#dsStat'].forEach(function (q) { $(q).addEventListener('change', read); });
+  $('#dsClear').addEventListener('click', function () { $('#dsItem').value = $('#dsBrgy').value = $('#dsLead').value = $('#dsStat').value = ''; read(); });
 }
 function groupRows(slice, T, list, colN, rowFn) {
   if (!(T.group && T.e === 'releases')) return slice.map(rowFn).join('');
@@ -1438,7 +1514,8 @@ function initRelTools() {
 function drawTable() {
   var T = S.tbl; if (!T || !$('#tBody')) return;
   var e = T.e, p = S.perms[e], C = cols(e), all = rows(e);
-  var base = e === 'releases' ? relView(T) : all;
+  if (e === 'distributions') DPAIR = buildDPair();
+  var base = e === 'releases' ? relView(T) : e === 'distributions' ? distView(T) : all;
   var list = T.q ? base.filter(function (r) { return sidx(e, r).indexOf(T.q) > -1; }) : base;
   if (e === 'releases') {
     drawRelStats(T);
@@ -1447,6 +1524,7 @@ function drawTable() {
       return x === y ? 0 : !x ? 1 : !y ? -1 : x < y ? 1 : -1;
     });
   }
+  if (e === 'distributions') { syncDistFilters(T); drawDistStats(T); }
   var res = pgSlice(list, T), act = p.u || p.d;
   $('#tCount').textContent = list.length + ' record' + (list.length === 1 ? '' : 's');
   if (!res.slice.length) {
@@ -1610,8 +1688,8 @@ function collectInfo(r) {
   if (c > 0 && (u > 0 || g > 0) && !m) return { s: 'collected' };             // unclaimed / damaged goods recorded and nothing missing
   return m > 0 ? { s: 'collectable' } : { s: 'none' };                        // partly recorded: collectable while something is unaccounted for
 }
-function collectCell(r) {
-  var c = collectInfo(r).s;
+function collectCell(r) { return collectBadge(collectInfo(r).s); }
+function collectBadge(c) {
   return c === 'collectable' ? '<span class="badge b-warn">Collectable</span>' : c === 'collected' ? '<span class="badge b-ok">Collected</span>' : c === 'none' ? '<span class="mut">None</span>' : '—';
 }
 /* Collectable / Collected filter for the Distribution Summary Report */
@@ -1766,6 +1844,42 @@ document.addEventListener('keydown', function (e) {
 function tick() { if (document.visibilityState !== 'visible') return; if (S.token) revalidate(); else if (!$('#vLanding').hidden) loadPub(); }
 document.addEventListener('visibilitychange', tick);
 setInterval(tick, 45000);   // safety net; live sync below normally refreshes sooner
+
+/* ---- Click-and-drag scrolling for every data table (mouse only; touch screens already scroll natively) ---- */
+(function () {
+  var D = null, SW = null, SKIP = 'button, a, input, select, textarea, label, summary, [contenteditable]';
+  function unswallow() { if (SW) { window.removeEventListener('click', SW, true); SW = null; } }
+  function box(el) { var t = el && el.closest && el.closest('table.rt'); return t ? t.parentElement : null; }
+  function overflows(b) { return b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1; }
+  document.addEventListener('mouseover', function (ev) {   // the grab cursor only appears when there is something to scroll
+    var b = box(ev.target); if (b) b.classList.toggle('can-drag', overflows(b));
+  });
+  document.addEventListener('pointerdown', function (ev) {
+    unswallow();   // a new press means the previous drag's click is over
+    if (ev.pointerType !== 'mouse' || ev.button !== 0 || ev.target.closest(SKIP)) return;
+    var b = box(ev.target); if (!b || !overflows(b)) return;
+    var r = b.getBoundingClientRect(); if (ev.clientX - r.left > b.clientWidth || ev.clientY - r.top > b.clientHeight) return;   // on the scrollbar
+    D = { b: b, x: ev.clientX, y: ev.clientY, l: b.scrollLeft, t: b.scrollTop, on: false };
+  });
+  document.addEventListener('pointermove', function (ev) {
+    if (!D) return;
+    var dx = ev.clientX - D.x, dy = ev.clientY - D.y;
+    if (!D.on) { if (Math.abs(dx) + Math.abs(dy) < 5) return; D.on = true; D.b.classList.add('dragging'); window.getSelection().removeAllRanges(); }
+    D.b.scrollLeft = D.l - dx; D.b.scrollTop = D.t - dy;
+    ev.preventDefault();
+  });
+  function end() {
+    if (!D) return;
+    var b = D.b, moved = D.on; D = null; b.classList.remove('dragging');
+    if (moved) {   // a drag is not a click: swallow the one click the browser sends after the button is released
+      SW = function (e) { e.stopPropagation(); e.preventDefault(); unswallow(); };
+      window.addEventListener('click', SW, true);
+      setTimeout(unswallow, 50);
+    }
+  }
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+})();
 
 /* ---- Live sync: poll the tiny server data version and reload only when someone changes a record ---- */
 var SYNC = { v: null, timer: 0, busy: false, active: Date.now() };
