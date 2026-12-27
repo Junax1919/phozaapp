@@ -56,8 +56,8 @@ const ENTITIES = {
     F('item_id', 'Goods / Item', 'ref', true, { ref: 'items' }),
     F('qty_delivered', 'Qty Delivered', 'number', false, { virtual: true, auto: 'qty' }),   // shown in the form only: total Quantity Released to this barangay
     F('claimed', 'Claimed', 'number', true),
-    F('unclaimed', 'Return', 'number', true),   // stored in the existing "unclaimed" column
-    F('damaged', 'Damaged', 'number', true),
+    F('unclaimed', 'Return', 'number', true, { hint: 'Kept in sync with Returns › Qty. Returned.' }),   // stored in the existing "unclaimed" column
+    F('damaged', 'Damaged', 'number', true, { hint: 'Kept in sync with Returns › Qty. Damaged.' }),
     F('missing', 'Missing', 'number', false, { auto: 'missing', appended: true }),   // calculated on save; sheet column is added at the end so existing rows stay aligned
     F('total', 'Total', 'number', false, { virtual: true, auto: 'total' }),   // Return + Damage, form only
     F('team_lead', 'Distribution Team Lead', 'text', true),
@@ -66,8 +66,8 @@ const ENTITIES = {
     F('return_date', 'Return Date', 'date', true),
     F('barangay_id', 'Returned From (Barangay)', 'ref', true, { ref: 'barangays' }),
     F('item_id', 'Goods / Item', 'ref', true, { ref: 'items' }),
-    F('quantity', 'Quantity Returned', 'number', true, { min: 0, hint: 'Unclaimed goods returned in good condition (added back to stock).' }),
-    F('damaged_qty', 'Quantity Damaged', 'number', true, { min: 0, def: 0, hint: 'Damaged goods returned to the warehouse (logged separately, not added to stock).' }),
+    F('quantity', 'Qty. Returned', 'number', true, { min: 0, hint: 'Unclaimed goods returned in good condition (added back to stock). Kept in sync with Barangay Distribution › Return.' }),
+    F('damaged_qty', 'Qty. Damaged', 'number', true, { min: 0, def: 0, hint: 'Damaged goods returned to the warehouse (logged separately, not added to stock). Kept in sync with Barangay Distribution › Damaged.' }),
     F('received_by', 'Received By (GSO)', 'text', true),
     F('remarks', 'Remarks', 'textarea', false)] },
   users: { sheet: 'Users', label: 'User Accounts', one: 'User', prefix: 'USR', fields: [
@@ -249,6 +249,7 @@ function startSession_(user, via) {
   const s = { token: Utilities.getUuid(), uid: user.id, username: user.username, name: user.full_name, role: userRole, iat: Date.now(), t: Date.now() };
   sessionPut_(s);
   audit_(s, 'LOGIN', 'users', user.id, via);
+  ensureLinked_(s);
   return {
     token: s.token, user: { id: s.uid, username: s.username, name: s.name, role: s.role },
     perms: permsFor_(s.role), schema: schemaOut_(),
@@ -420,6 +421,7 @@ function list(token, entity) {
 /** One round-trip that returns every list the caller may read (lets the UI open each module instantly). */
 function bootstrap(token) {
   return api_(token, s => {
+    ensureLinked_(s);
     const lists = {};
     Object.keys(ENTITIES).forEach(e => { if (PERMS[e] && PERMS[e].r.indexOf(s.role) >= 0) lists[e] = listRows_(e); });
     const fullAgg = ['barangays', 'items', 'deliveries', 'releases', 'distributions', 'returns'].every(e => PERMS[e].r.indexOf(s.role) >= 0);
@@ -452,6 +454,7 @@ function installTriggers() {
 
 function clearCache() { bust_(); Object.keys(ENTITIES).forEach(evBump_); flushLive_(); Logger.log('Caches cleared.'); }
 
+const SYNC_ENTITIES_ = { returns: 1, distributions: 1, releases: 1 };
 function save(token, entity, rec) {
   return api_(token, s => {
     const E = ent_(entity); rec = rec || {};
@@ -467,7 +470,9 @@ function save(token, entity, rec) {
         ? Object.assign({ id: newId_(E.prefix) }, c, { created_at: now, created_by: s.username, updated_at: now, updated_by: s.username, deleted: '' })
         : Object.assign({}, old, c, { updated_at: now, updated_by: s.username });
       if (entity === 'users' && rec.password) { out.salt = Utilities.getUuid(); out.hash = hash_(String(rec.password), out.salt); }
+      const plan = SYNC_ENTITIES_[entity] ? syncPlan_(entity, old, out, s) : null;   // validated before anything is written
       isNew ? appendObj_(entity, out) : writeObj_(entity, out);
+      if (plan) syncApply_(plan, s);
       if (entity === 'users' && !isNew) revoke_(out.id);
       bust_();
       audit_(s, isNew ? 'CREATE' : 'UPDATE', entity, out.id, isNew ? brief_(c) : diff_(old, c));
@@ -497,7 +502,9 @@ function remove(token, entity, id) {
         const dep = Math.max(sumBy_('distributions', row.barangay_id, row.item_id, ['claimed', 'unclaimed', 'damaged']), sumBy_('returns', row.barangay_id, row.item_id, ['quantity', 'damaged_qty']));
         if (left < dep) throw new Error('Cannot delete: distribution/return records depend on this release.');
       }
+      const plan = SYNC_ENTITIES_[entity] ? syncPlan_(entity === 'distributions' ? 'releases' : entity, row, null, s) : null;   // a deleted distribution leaves the returns as they are
       writeObj_(entity, Object.assign({}, row, { deleted: 'Y', updated_at: nowIso_(), updated_by: s.username }));
+      if (plan) syncApply_(plan, s);
       if (entity === 'users') revoke_(id);
       bust_();
       audit_(s, 'DELETE', entity, id, brief_(clean_(row)));
@@ -631,6 +638,9 @@ function rules_(entity, c, old, s) {
     if (others + c.quantity < used) throw new Error('Quantity is lower than what was already distributed/returned for this barangay.');
   }
   if (entity === 'distributions') {
+    if (!old && !c.unclaimed && !c.damaged && !pairRows_('distributions', c.barangay_id, c.item_id).length) {   // returns recorded before the distribution are carried over
+      c.unclaimed = sumBy_('returns', c.barangay_id, c.item_id, ['quantity']); c.damaged = sumBy_('returns', c.barangay_id, c.item_id, ['damaged_qty']);
+    }
     const tot = c.claimed + c.unclaimed + c.damaged;
     const rel = sumBy_('releases', c.barangay_id, c.item_id, ['quantity']);
     const used = sumBy_('distributions', c.barangay_id, c.item_id, ['claimed', 'unclaimed', 'damaged'], id);
@@ -647,13 +657,143 @@ function rules_(entity, c, old, s) {
 }
 
 /**
- * Warehouse on-hand = supplier deliveries - warehouse releases + good returns ("Quantity Returned").
+ * Warehouse on-hand = supplier deliveries - warehouse releases + good returns ("Qty. Returned").
  * Claimed goods are already inside "released", so they are never subtracted again.
- * "Quantity Damaged" on a return is logged separately and never added back to usable stock.
+ * "Qty. Damaged" on a return is logged separately and never added back to usable stock.
  */
 function stock_(itemId, excludeId) {
   const sum = (en, f) => readAll_(en).filter(r => r.item_id === itemId && r.id !== excludeId).reduce((t, r) => t + r[f], 0);
   return sum('deliveries', 'quantity') - sum('releases', 'quantity') + sum('returns', 'quantity');
+}
+
+/* ---------- Returns <-> Barangay Distribution sync ----------
+ *   Returns > Qty. Returned  <->  Barangay Distribution > Return    (stored as "unclaimed")
+ *   Returns > Qty. Damaged   <->  Barangay Distribution > Damaged
+ * A change on either side is passed to the other as the same difference, so both stay equal and older, unsynced data is never overwritten.
+ * Missing (Qty Delivered - Claimed - Return - Damage) is recalculated for the barangay / item afterwards.
+ * Everything is checked first (syncPlan_) and written afterwards (syncApply_), so a refused change leaves nothing half-done. */
+function pairRows_(entity, b, i) {
+  const f = entity === 'returns' ? 'return_date' : 'dist_date';
+  return readAll_(entity).filter(r => r.barangay_id === b && r.item_id === i)
+    .sort((x, y) => String(x[f]).localeCompare(String(y[f])) || String(x.created_at).localeCompare(String(y.created_at)));   // oldest first
+}
+
+/** Spreads a change over the records, newest first, never below zero. A decrease larger than the other side holds is capped. */
+function spread_(recs, field, delta) {
+  const out = []; let left = delta;
+  for (let k = recs.length - 1; k >= 0 && left; k--) {
+    const r = recs[k];
+    if (left > 0) { out.push({ id: r.id, f: field, d: left }); left = 0; }
+    else { const take = Math.min(-left, r[field]); if (take > 0) { out.push({ id: r.id, f: field, d: -take }); left += take; } }
+  }
+  return out;
+}
+
+function syncDeltas_(entity, old, neu) {   // how much the two synced numbers changed; neu = null when deleted
+  const f = entity === 'returns' ? ['quantity', 'damaged_qty'] : ['unclaimed', 'damaged'], v = (r, k) => r ? (+r[k] || 0) : 0, key = r => r.barangay_id + '|' + r.item_id, out = [];
+  if (old && neu && key(old) === key(neu)) out.push({ b: neu.barangay_id, i: neu.item_id, a: v(neu, f[0]) - v(old, f[0]), d: v(neu, f[1]) - v(old, f[1]) });
+  else {
+    if (old) out.push({ b: old.barangay_id, i: old.item_id, a: -v(old, f[0]), d: -v(old, f[1]) });
+    if (neu) out.push({ b: neu.barangay_id, i: neu.item_id, a: v(neu, f[0]), d: v(neu, f[1]) });
+  }
+  return out;
+}
+
+function syncPlan_(entity, old, neu, s) {
+  const plan = { from: entity, dist: {}, retPatch: {}, retNew: [], pairs: {}, stock: {} };
+  const patch = (map, ch) => { const m = map[ch.id] = map[ch.id] || {}; m[ch.f] = (m[ch.f] || 0) + ch.d; };
+  [old, neu].forEach(r => { if (r) plan.pairs[r.barangay_id + '|' + r.item_id] = [r.barangay_id, r.item_id]; });
+  if (entity === 'releases') return plan;   // only Missing needs recalculating
+  syncDeltas_(entity, old, neu).forEach(x => {
+    if (entity === 'returns') {   // Returns -> Barangay Distribution
+      const D = pairRows_('distributions', x.b, x.i); if (!D.length) return;   // no distribution yet: it adopts these returns when it is created
+      const rel = sumBy_('releases', x.b, x.i, ['quantity']), held = D.reduce((t, r) => t + r.claimed + r.unclaimed + r.damaged, 0);
+      if (x.a + x.d > 0 && held + x.a + x.d > rel) throw new Error('Claimed, returned and damaged goods cannot be more than the ' + rel + ' released to this barangay (already recorded: ' + held + ').');
+      spread_(D, 'unclaimed', x.a).concat(spread_(D, 'damaged', x.d)).forEach(ch => patch(plan.dist, ch));
+    } else {   // Barangay Distribution -> Returns
+      if (neu && !old && !pairRows_('distributions', x.b, x.i).some(r => r.id !== neu.id)) {   // first record: the goods already returned are its starting point
+        x.a -= sumBy_('returns', x.b, x.i, ['quantity']); x.d -= sumBy_('returns', x.b, x.i, ['damaged_qty']);
+      }
+      const R = pairRows_('returns', x.b, x.i);
+      if (x.a > 0 || x.d > 0) { plan.retNew.push({ b: x.b, i: x.i, quantity: Math.max(x.a, 0), damaged_qty: Math.max(x.d, 0) }); plan.stock[x.i] = (plan.stock[x.i] || 0) + Math.max(x.a, 0); }
+      spread_(R, 'quantity', Math.min(x.a, 0)).forEach(ch => { patch(plan.retPatch, ch); plan.stock[x.i] = (plan.stock[x.i] || 0) + ch.d; });
+      spread_(R, 'damaged_qty', Math.min(x.d, 0)).forEach(ch => patch(plan.retPatch, ch));
+    }
+  });
+  Object.keys(plan.stock).forEach(item => { if (plan.stock[item] < 0 && stock_(item) + plan.stock[item] < 0) throw new Error('This change would make warehouse stock negative (it reduces the goods recorded as returned).'); });
+  return plan;
+}
+
+function syncApply_(plan, s) {
+  const now = nowIso_(), src = plan.from === 'returns' ? 'Returns' : 'Barangay Distribution', sg = n => (n > 0 ? '+' : '') + n;
+  Object.keys(plan.dist).forEach(id => {
+    const row = readAll_('distributions').filter(r => r.id === id)[0]; if (!row) return;
+    const p = plan.dist[id];
+    writeObj_('distributions', Object.assign({}, row, { unclaimed: row.unclaimed + (p.unclaimed || 0), damaged: row.damaged + (p.damaged || 0), updated_at: now, updated_by: s.username }));
+    audit_(s, 'UPDATE', 'distributions', id, 'Synced from ' + src + ': Return ' + sg(p.unclaimed || 0) + ', Damaged ' + sg(p.damaged || 0));
+  });
+  Object.keys(plan.retPatch).forEach(id => {
+    const row = readAll_('returns').filter(r => r.id === id)[0]; if (!row) return;
+    const p = plan.retPatch[id], q = row.quantity + (p.quantity || 0), d = row.damaged_qty + (p.damaged_qty || 0), gone = q + d < 1;
+    writeObj_('returns', Object.assign({}, row, { quantity: q, damaged_qty: d, deleted: gone ? 'Y' : '', updated_at: now, updated_by: s.username }));
+    audit_(s, gone ? 'DELETE' : 'UPDATE', 'returns', id, 'Synced from ' + src + ': Qty. Returned ' + sg(p.quantity || 0) + ', Qty. Damaged ' + sg(p.damaged_qty || 0));
+  });
+  plan.retNew.forEach(x => {
+    const o = Object.assign({ id: newId_('RET'), return_date: now.slice(0, 10), barangay_id: x.b, item_id: x.i, quantity: x.quantity, damaged_qty: x.damaged_qty,
+      received_by: s.name || s.username, remarks: 'Recorded automatically from Barangay Distribution' }, sys_(s.username));
+    appendObj_('returns', o);
+    audit_(s, 'CREATE', 'returns', o.id, 'Synced from ' + src + ': Qty. Returned ' + x.quantity + ', Qty. Damaged ' + x.damaged_qty);
+  });
+  Object.keys(plan.pairs).forEach(k => recalcMissing_(plan.pairs[k][0], plan.pairs[k][1], s));
+}
+
+/** Catch-up for data entered before the two modules were linked: afterwards the totals agree for every barangay / item.
+ *  - Distribution holds more Return / Damaged than the returns  -> the difference is recorded as a return (dated like the latest distribution).
+ *  - Returns hold more than the distribution                    -> the difference is carried onto the newest distribution record, if it still fits the goods released. */
+function reconcileLinked_(s) {
+  const sum = (list, f) => list.reduce((t, r) => t + (+r[f] || 0), 0), keys = {}, key = r => r.barangay_id + '|' + r.item_id;
+  readAll_('distributions').concat(readAll_('returns')).forEach(r => { keys[key(r)] = [r.barangay_id, r.item_id]; });
+  let changed = 0;
+  Object.keys(keys).forEach(k => {
+    const b = keys[k][0], i = keys[k][1], D = pairRows_('distributions', b, i), R = pairRows_('returns', b, i);
+    const du = sum(D, 'unclaimed'), dd = sum(D, 'damaged'), ru = sum(R, 'quantity'), rd = sum(R, 'damaged_qty');
+    const addQ = Math.max(du - ru, 0), addD = Math.max(dd - rd, 0), exQ = Math.max(ru - du, 0), exD = Math.max(rd - dd, 0);
+    if (addQ || addD) {
+      const o = Object.assign({ id: newId_('RET'), return_date: (D[D.length - 1] && D[D.length - 1].dist_date) || nowIso_().slice(0, 10), barangay_id: b, item_id: i, quantity: addQ, damaged_qty: addD,
+        received_by: 'Barangay Distribution (auto)', remarks: 'Recorded automatically from Barangay Distribution' }, sys_(s.username));
+      appendObj_('returns', o); changed++;
+      audit_(s, 'CREATE', 'returns', o.id, 'Catch-up sync from Barangay Distribution: Qty. Returned ' + addQ + ', Qty. Damaged ' + addD);
+    }
+    if ((exQ || exD) && D.length) {
+      const rel = sumBy_('releases', b, i, ['quantity']), held = D.reduce((t, r) => t + r.claimed + r.unclaimed + r.damaged, 0), row = D[D.length - 1];
+      if (held + exQ + exD <= rel) {
+        writeObj_('distributions', Object.assign({}, row, { unclaimed: row.unclaimed + exQ, damaged: row.damaged + exD, updated_at: nowIso_(), updated_by: s.username })); changed++;
+        audit_(s, 'UPDATE', 'distributions', row.id, 'Catch-up sync from Returns: Return +' + exQ + ', Damaged +' + exD);
+      }
+    }
+    if (D.length) recalcMissing_(b, i, s);
+  });
+  return changed;
+}
+
+/** Runs the catch-up once, automatically, the first time a signed-in user loads the app. To run it again, delete the Script Property LINK_SYNC_DONE. */
+function ensureLinked_(s) {
+  const c = CacheService.getScriptCache(), p = PropertiesService.getScriptProperties();
+  if (c.get('linked1')) return;
+  if (p.getProperty('LINK_SYNC_DONE') !== 'v1') {
+    locked_(() => {
+      if (p.getProperty('LINK_SYNC_DONE') === 'v1') return;   // another request just did it
+      if (reconcileLinked_(s)) bust_();
+      p.setProperty('LINK_SYNC_DONE', 'v1');
+    });
+  }
+  c.put('linked1', '1', 21600);
+}
+
+/** Missing = Qty Delivered (all releases) - Claimed - Return - Damage across the barangay / item. */
+function recalcMissing_(b, i, s) {
+  const miss = sumBy_('releases', b, i, ['quantity']) - sumBy_('distributions', b, i, ['claimed', 'unclaimed', 'damaged']);
+  pairRows_('distributions', b, i).forEach(r => { if (r.missing !== miss) writeObj_('distributions', Object.assign({}, r, { missing: miss, updated_at: nowIso_(), updated_by: s.username })); });
 }
 
 function sumBy_(entity, brgy, item, fields, excludeId) {

@@ -162,6 +162,7 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 #vApp #tBody tbody tr.grp:hover>td{background:#eef4ff}
 .can-drag{cursor:grab}
 .can-drag.dragging,.can-drag.dragging *{cursor:grabbing!important;user-select:none!important}
+@media print{.th-ar{display:none}}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -802,6 +803,7 @@ function cdelCheck(e, row) {
 }
 
 /* ---- optimistic writes: the UI updates instantly, the server confirms in the background, failures roll back ---- */
+var LINKED = { returns: 1, distributions: 1, releases: 1 };   // saving these can change other modules' records
 function submitSave(e, row, rec, clean) {
   var sc = S.schema[e], isNew = !row, now = nowIso(), tmpId = isNew ? 'tmp-' + (++TMP) : row.id;
   var list = DB.lists[e] || (DB.lists[e] = []);
@@ -813,6 +815,7 @@ function submitSave(e, row, rec, clean) {
     pendingW--;
     var L = DB.lists[e] || [], i = indexById(L, tmpId); if (i > -1) L[i] = saved;
     touch(e); toast(sc.one + (isNew ? ' created.' : ' updated.'));
+    if (LINKED[e]) revalidate(true);   // the server also updated the linked records (Returns ⇄ Distribution, Missing)
   }).catch(function (er) {
     pendingW--;
     var L = DB.lists[e] || [], i = indexById(L, tmpId);
@@ -829,6 +832,7 @@ function submitDelete(e, row) {
   L.splice(i, 1); pendingW++; touch(e);
   apiQ('remove', S.token, e, row.id).then(function () {
     pendingW--; touch(e); toast(sc.one + ' deleted.');
+    if (LINKED[e]) revalidate(true);
   }).catch(function (er) {
     pendingW--;
     var L2 = DB.lists[e] || []; if (indexById(L2, row.id) < 0) L2.splice(Math.min(i, L2.length), 0, row);
@@ -1258,6 +1262,7 @@ function detailModal(title, pairs, editInfo) {
 }
 function recordDetails(e, id) {
   if (e === 'distributions') DPAIR = buildDPair();
+  if (e === 'returns') RPAIR = buildRPair();
   var r = rows(e).filter(function (x) { return x.id === id; })[0]; if (!r) return;
   var sc = S.schema[e], p = S.perms[e], fields = cols(e);
   sc.fields.forEach(function (f) { if (f.type === 'textarea' && fields.indexOf(f) < 0) fields = fields.concat(f); });
@@ -1311,13 +1316,20 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') clos
 
 /* ---------------- Dashboard ---------------- */
 function drawDashTables(d) {
-  var bRes = pgSlice(d.brgy, S.dashPg.brgy);
+  SORT_REDRAW['dash-brgy'] = function () { S.dashPg.brgy.page = 1; drawDashTables(d); };
+  SORT_REDRAW['dash-stock'] = function () { S.dashPg.stock.page = 1; drawDashTables(d); };
+  $('#dBrgyHead').innerHTML = [['name', 'Barangay'], ['schedule_date', 'Schedule'], ['status', 'Status'], ['delivered', 'Delivered', 'num'], ['claimed', 'Claimed', 'num'], ['unclaimed', 'Unclaimed', 'num'], ['damaged', 'Damaged', 'num'], ['missing', 'Missing', 'num'], ['rate', 'Claim rate']].map(function (c) { return sortTh('dash-brgy', c[0], c[1], c[2]); }).join('');
+  $('#dStockHead').innerHTML = [['item', 'Item'], ['delivered', 'Delivered', 'num'], ['released', 'Out', 'num'], ['returned', 'Return', 'num'], ['damaged', 'Damaged', 'num'], ['onHand', 'On-hand', 'num']].map(function (c) { return sortTh('dash-stock', c[0], c[1], c[2]); }).join('');
+  var miss = function (b) { return b.claimed + b.unclaimed + b.damaged > 0 ? b.delivered - b.claimed - b.unclaimed - b.damaged : 0; };   // only once a distribution is recorded
+  var bRows = sortBy(d.brgy, 'dash-brgy', function (b, k) { return k === 'rate' ? (b.delivered ? b.claimed / b.delivered : 0) : k === 'missing' ? miss(b) : b[k]; });
+  var sRows = sortBy(d.stock, 'dash-stock', function (x, k) { return x[k]; });
+  var bRes = pgSlice(bRows, S.dashPg.brgy);
   $('#dBrgyBody').innerHTML = bRes.total ? bRes.slice.map(function (b) {
     var p = b.delivered ? Math.min(100, Math.round(b.claimed / b.delivered * 100)) : 0;
-    return '<tr><td data-l="Barangay"><b>' + esc(b.name) + '</b></td><td data-l="Schedule">' + fd(b.schedule_date) + '</td><td data-l="Status">' + badge(b.status) + '</td><td data-l="Delivered" class="num">' + n(b.delivered) + '</td><td data-l="Claimed" class="num">' + n(b.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(b.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(b.damaged) + '</td><td data-l="Claim rate"><div class="prog"><div class="bar" role="progressbar" aria-label="Claim rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + p + '"><i style="width:' + p + '%"></i></div><span>' + p + '%</span></div></td></tr>';
-  }).join('') : '<tr><td colspan="8">' + emptyHtml('home', 'No barangays yet', 'Add barangays under Master Data to track distribution.') + '</td></tr>';
+    return '<tr><td data-l="Barangay"><b>' + esc(b.name) + '</b></td><td data-l="Schedule">' + fd(b.schedule_date) + '</td><td data-l="Status">' + badge(b.status) + '</td><td data-l="Delivered" class="num">' + n(b.delivered) + '</td><td data-l="Claimed" class="num">' + n(b.claimed) + '</td><td data-l="Unclaimed" class="num">' + n(b.unclaimed) + '</td><td data-l="Damaged" class="num">' + n(b.damaged) + '</td><td data-l="Missing" class="num">' + n(miss(b)) + '</td><td data-l="Claim rate"><div class="prog"><div class="bar" role="progressbar" aria-label="Claim rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + p + '"><i style="width:' + p + '%"></i></div><span>' + p + '%</span></div></td></tr>';
+  }).join('') : '<tr><td colspan="9">' + emptyHtml('home', 'No barangays yet', 'Add barangays under Master Data to track distribution.') + '</td></tr>';
   renderPager($('#dBrgyPager'), S.dashPg.brgy, bRes, function () { drawDashTables(d); });
-  var sRes = pgSlice(d.stock, S.dashPg.stock);
+  var sRes = pgSlice(sRows, S.dashPg.stock);
   $('#dStockBody').innerHTML = sRes.total ? sRes.slice.map(function (s) {
     return '<tr><td data-l="Item"><b>' + esc(s.item) + '</b><br><small class="mut">' + esc(s.unit) + '</small></td><td data-l="Delivered" class="num">' + n(s.delivered) + '</td><td data-l="Out" class="num">' + n(s.released) + '</td><td data-l="Return" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
   }).join('') : '<tr><td colspan="6">' + emptyHtml('layers', 'No items yet', 'Add items under Master Data.') + '</td></tr>';
@@ -1337,12 +1349,13 @@ function drawDash(d) {
   $('#content').innerHTML = head('Dashboard', 'Welcome, ' + S.user.name + ' — live overview of the Pamaskong Handog 2026 distribution.', '<button class="btn sec sm" id="dRef">' + ic('refresh', 'inline-start') + 'Refresh</button>') +
     '<div class="kpis">' + K.map(function (k) { return '<div class="card kpi"><div class="kpi-top"><span>' + k[0] + '</span>' + ic(k[2]) + '</div><b>' + n(k[1]) + '</b><span class="kpi-sub">' + k[3] + '</span></div>'; }).join('') + '</div>' +
     '<div class="card" style="margin-top:var(--s4)"><div class="card-c"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:14px">Overall claim rate</b><span class="mut" style="font-size:13px">' + n(t.claimed) + ' of ' + n(t.released) + ' released packs claimed · ' + t.brgyDone + ' of ' + t.brgyTotal + ' barangays completed</span></div><div class="bar" style="margin-top:10px;height:10px"><i style="width:' + pct + '%"></i></div><small class="mut" style="display:block;margin-top:6px">' + pct + '% claimed</small></div></div>' +
-    '<div class="two"><div class="card"><div class="card-h"><div><h3 class="card-t">Barangay Distribution Progress</h3><p class="card-d">Schedule, release totals, and distribution claim rate</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Barangay</th><th>Schedule</th><th>Status</th><th class="num">Delivered</th><th class="num">Claimed</th><th class="num">Unclaimed</th><th class="num">Damaged</th><th>Claim rate</th></tr></thead><tbody id="dBrgyBody"></tbody></table></div><div class="pager" id="dBrgyPager" hidden></div></div>' +
-    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = Delivered − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="rt"><thead><tr><th>Item</th><th class="num">Delivered</th><th class="num">Out</th><th class="num">Return</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
+    '<div class="two"><div class="card"><div class="card-h"><div><h3 class="card-t">Barangay Distribution Progress</h3><p class="card-d">Schedule, release totals, and distribution claim rate</p></div></div><div class="tw"><table class="rt"><thead><tr id="dBrgyHead"></tr></thead><tbody id="dBrgyBody"></tbody></table></div><div class="pager" id="dBrgyPager" hidden></div></div>' +
+    '<div class="card"><div class="card-h"><div><h3 class="card-t">Warehouse Stock by Item</h3><p class="card-d">On-hand = Delivered − Out + Return · damaged goods are logged separately</p></div></div><div class="tw"><table class="rt"><thead><tr id="dStockHead"></tr></thead><tbody id="dStockBody"></tbody></table></div><div class="pager" id="dStockPager" hidden></div></div></div>';
   drawDashTables(d);
   $('#dRef').onclick = function () { var b = this; setBusy(b, true, 'Refreshing'); refreshNow().then(function () { setBusy(b, false); }); };
 }
 function renderDash() {
+  delete SORTS['dash-brgy']; delete SORTS['dash-stock'];
   if (canLocalAgg()) { drawDash(agg()); return; }
   if (DB.dash) { drawDash(DB.dash); return; }
   $('#content').innerHTML = head('Dashboard', 'Welcome, ' + S.user.name + ' — live overview of the Pamaskong Handog 2026 distribution.') + '<div class="card">' + SKEL + '</div>';
@@ -1351,13 +1364,44 @@ function renderDash() {
 
 /* ---------------- Generic CRUD module ---------------- */
 function lkName(ref, id) { return (LKM[ref] && LKM[ref][id]) || '(removed)'; }
+/* ---- Sortable columns for every data table: click a header to sort ascending, again for descending, a third time to restore the default order ---- */
+var SORTS = {}, SORT_REDRAW = {};   // per table: { k: column, d: 1 | -1 } and the function that redraws it
+function sortTh(tid, key, label, cls) {
+  var st = SORTS[tid], on = !!st && st.k === key;
+  return '<th' + (cls ? ' class="' + cls + '"' : '') + ' data-sk="' + esc(key) + '" aria-sort="' + (on ? (st.d > 0 ? 'ascending' : 'descending') : 'none') + '"><button type="button" class="th-sort" data-sid="' + tid + '">' + esc(label) + '<span class="th-ar" aria-hidden="true">' + (on ? (st.d > 0 ? '▲' : '▼') : '↕') + '</span></button></th>';
+}
+function sortBy(list, tid, val) {   // stable: rows with equal values keep their current order; blanks always last
+  var st = SORTS[tid]; if (!st) return list;
+  return list.slice().sort(function (a, b) {
+    var x = val(a, st.k), y = val(b, st.k), ex = x === '' || x == null, ey = y === '' || y == null;
+    if (ex !== ey) return ex ? 1 : -1;
+    if (ex) return 0;
+    var c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
+    return c * st.d;
+  });
+}
+document.addEventListener('click', function (ev) {
+  var b = ev.target.closest && ev.target.closest('.th-sort[data-sid]'); if (!b) return;
+  var tid = b.getAttribute('data-sid'), k = b.parentNode.getAttribute('data-sk'), st = SORTS[tid];
+  if (!st || st.k !== k) SORTS[tid] = { k: k, d: 1 }; else if (st.d === 1) st.d = -1; else delete SORTS[tid];
+  if (SORT_REDRAW[tid]) SORT_REDRAW[tid]();
+});
+function entVal(f, r) {   // the value a record column is sorted by
+  if (f.val) return f.val(r);
+  if (f.html) return ({ collectable: 'Collectable', collected: 'Collected', none: 'None' })[collectOfDist(r)] || '';
+  if (f.calc) return +f.calc(r) || 0;
+  var v = r[f.key];
+  if (f.type === 'number') return v === '' || v == null ? '' : +v;
+  if (f.type === 'ref') return lkName(f.ref, v);
+  return v == null ? '' : v;
+}
 function cell(f, r) {
   if (f.html) return f.html(r);
-  if (f.calc) return '<b>' + n(f.calc(r)) + '</b>';
+  if (f.calc) return f.plain ? n(f.calc(r)) : '<b>' + n(f.calc(r)) + '</b>';
   var v = r[f.key];
   if (f.type === 'ref') return esc(lkName(f.ref, v));
   if (f.type === 'date') return fd(v);
-  if (f.type === 'number') return n(v);
+  if (f.type === 'number') return f.bold ? '<b>' + n(v) + '</b>' : n(v);
   if (f.key === 'status' || f.key === 'condition' || f.key === 'role') return badge(v);
   v = String(v == null ? '' : v);
   if (!v) return '—';
@@ -1377,17 +1421,36 @@ function cols(e) {
   if (e === 'distributions') {
     var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
     list.forEach(function (f) {
-      out.push(f);
+      out.push(f.key === 'missing' ? Object.assign({}, f, { bold: true }) : f);   // Missing stands out
       if (f.key === lastQty) {
-        out.push({ key: '_total', label: 'Total', type: 'number', calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
+        out.push({ key: '_total', label: 'Total', type: 'number', plain: true, calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
         out.push({ key: '_collect', label: 'Collectables', type: 'status', html: function (r) { return collectBadge(collectOfDist(r)); } });
       }
     });
     return out;
   }
+  if (e === 'returns') {   // totals for the barangay / item, so these always agree with Barangay Distribution
+    var outR = [], virt = function (key, label, val) { return { key: key, label: label, type: 'number', val: val, html: function (r) { return n(val(r)); } }; };
+    list.forEach(function (f) {
+      if (f.key === 'quantity') { outR.push(virt('_deliv', 'Delivered', function (r) { return rpairOf(r).del; })); outR.push(virt('_claimed', 'Claimed', function (r) { return rpairOf(r).c; })); }
+      outR.push(f);
+      if (f.key === 'damaged_qty') outR.push(virt('_missing', 'Missing', function (r) { var a = rpairOf(r); return a.del - a.c - a.q - a.d; }));   // Delivered − Claimed − Qty. Returned − Qty. Damaged
+    });
+    return outR;
+  }
   return list;
 }
+var RPAIR = null;
+function buildRPair() {   // released, claimed, returned and damaged goods for every barangay / item
+  var P = {}, k = function (r) { return r.barangay_id + '|' + r.item_id; }, get = function (r) { return P[k(r)] = P[k(r)] || { del: 0, c: 0, q: 0, d: 0 }; };
+  rows('releases').forEach(function (r) { get(r).del += +r.quantity || 0; });
+  rows('distributions').forEach(function (r) { get(r).c += +r.claimed || 0; });
+  rows('returns').forEach(function (r) { var a = get(r); a.q += +r.quantity || 0; a.d += +r.damaged_qty || 0; });
+  return P;
+}
+function rpairOf(r) { return (RPAIR || (RPAIR = buildRPair()))[r.barangay_id + '|' + r.item_id] || { del: 0, c: 0, q: 0, d: 0 }; }
 function renderEntity(e) {
+  delete SORTS['ent:' + e];
   var sc = S.schema[e], p = S.perms[e];
   S.tbl = { e: e, q: '', page: 1, size: pgSize() };
   $('#content').innerHTML = head(sc.label, SUB[e], '<button class="btn sec sm" id="tRef">' + ic('refresh', 'inline-start') + 'Refresh</button>' + (e === 'barangays' && p.c ? '<button class="btn" id="bBulk">Bulk add barangays</button>' : '') + (p.c ? '<button class="btn pri" id="bAdd">' + ic('plus', 'inline-start') + 'Add ' + esc(sc.one) + '</button>' : '')) +
@@ -1515,8 +1578,12 @@ function drawTable() {
   var T = S.tbl; if (!T || !$('#tBody')) return;
   var e = T.e, p = S.perms[e], C = cols(e), all = rows(e);
   if (e === 'distributions') DPAIR = buildDPair();
+  if (e === 'returns') RPAIR = buildRPair();
   var base = e === 'releases' ? relView(T) : e === 'distributions' ? distView(T) : all;
   var list = T.q ? base.filter(function (r) { return sidx(e, r).indexOf(T.q) > -1; }) : base;
+  var CF = {}; C.forEach(function (f) { CF[f.key] = f; });
+  SORT_REDRAW['ent:' + e] = function () { T.page = 1; drawTable(); };
+  list = sortBy(list, 'ent:' + e, function (r, k) { return CF[k] ? entVal(CF[k], r) : ''; });
   if (e === 'releases') {
     drawRelStats(T);
     if (T.group) list = list.slice().sort(function (a, b) {   // latest release date first, undated last
@@ -1530,7 +1597,7 @@ function drawTable() {
   if (!res.slice.length) {
     $('#tBody').innerHTML = emptyHtml('inbox', all.length ? 'No matching records' : 'No records yet', all.length ? 'Try adjusting your search filter.' : (p.c ? 'Click “Add” above to create the first record.' : 'Records will appear here once added.'));
   } else {
-    $('#tBody').innerHTML = '<table class="rt"><thead><tr>' + C.map(function (f) { return '<th' + (f.type === 'number' ? ' class="num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
+    $('#tBody').innerHTML = '<table class="rt"><thead><tr>' + C.map(function (f) { return sortTh('ent:' + e, f.key, f.label, f.type === 'number' ? 'num' : ''); }).join('') + (act ? '<th class="no-print">Actions</th>' : '') + '</tr></thead><tbody>' +
       groupRows(res.slice, T, list, C.length + (act ? 1 : 0), function (r) {
         var roUser = e === 'users' && r.role === 'Admin' && S.user && S.user.role !== 'Admin';
         return '<tr' + (r._pending ? ' class="pend"' : ' data-rid="' + esc(r.id) + '"') + '>' + C.map(function (f) { return '<td data-l="' + esc(f.label) + '"' + (f.type === 'number' ? ' class="num"' : '') + '>' + cell(f, r) + '</td>'; }).join('') +
@@ -1587,6 +1654,15 @@ function openForm(e, id, draft, err) {
     ['barangay_id', 'item_id', 'claimed', 'unclaimed', 'damaged'].forEach(function (k) {
       var el = $('#f_' + k); if (el) { el.addEventListener('input', refreshAuto); el.addEventListener('change', refreshAuto); }
     });
+    if (!row && e === 'distributions' && S.perms.returns && S.perms.returns.r) {   // goods already returned by this barangay carry over into a first distribution record
+      var carryOver = function () {
+        var b = $('#f_barangay_id').value, i = $('#f_item_id').value, u = $('#f_unclaimed'), d = $('#f_damaged');
+        if (!b || !i || u.value !== '' || d.value !== '' || rows('distributions').some(function (r) { return r.barangay_id === b && r.item_id === i; })) return;
+        var q = sumBy('returns', b, i, ['quantity']), dm = sumBy('returns', b, i, ['damaged_qty']);
+        if (q || dm) { u.value = q; d.value = dm; refreshAuto(); }
+      };
+      $('#f_barangay_id').addEventListener('change', carryOver); $('#f_item_id').addEventListener('change', carryOver);
+    }
   }
   $('#frm').addEventListener('submit', function (ev) {
     ev.preventDefault();
@@ -1734,16 +1810,21 @@ function buildColPicker() {
   $('#rColsN').textContent = visCols().length + ' of ' + RPT_COLS.length + ' columns';
 }
 function rptDist(d, f, t) {
+  delete SORTS['rpt-dist'];
   return '<div class="rpt fadein">' + rptHead('Distribution Summary Report') + '<div class="tw"><table class="rt"><thead><tr id="rdH"></tr></thead><tbody id="rdB"></tbody><tfoot id="rdF"></tfoot></table></div><div class="pager no-print" id="rdP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptDist() {
   var d = S.rep.d, gk = S.rep.group === 'dist' ? 'dist_date' : S.rep.group === 'delivery' ? 'delivery_date' : '';
-  var list = !gk ? d.rows : d.rows.slice().sort(function (a, b) {   // oldest date first, undated last, then barangay and item
+  SORT_REDRAW['rpt-dist'] = function () { S.rptPg.d.page = 1; drawRptDist(); };
+  var rows0 = sortBy(d.rows, 'rpt-dist', function (r, k) {   // grouped reports sort the rows inside each date
+    return k === 'collectable' ? ({ collectable: 'Collectable', collected: 'Collected', none: 'None' })[collectInfo(r).s] || '' : k === 'item' ? r.item : k === 'missing' ? (r.missing || 0) : r[k];
+  });
+  var list = !gk ? rows0 : rows0.slice().sort(function (a, b) {   // oldest date first, undated last, then barangay and item
     var x = a[gk] || '', y = b[gk] || '';
     return x !== y ? (!x ? 1 : !y ? -1 : x < y ? -1 : 1) : a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item);
   });
   var vis = visCols(), V = vis.length, zero = function () { return { de: 0, cl: 0, un: 0, dm: 0, mi: 0 }; };
-  $('#rdH').innerHTML = vis.map(function (c) { return '<th' + (c.num ? ' class="num"' : '') + '>' + c.l + '</th>'; }).join('');
+  $('#rdH').innerHTML = vis.map(function (c) { return sortTh('rpt-dist', c.k, c.l, c.num ? 'num' : ''); }).join('');
   var res = pgSlice(list, S.rptPg.d), T = zero(), grp = {};
   function add(o, r) { o.de += r.delivered; o.cl += r.claimed; o.un += r.unclaimed; o.dm += r.damaged; o.mi += r.missing || 0; }
   function sums(o, label, note) {   // subtotal / total cells follow whichever columns are visible
@@ -1769,18 +1850,23 @@ function drawRptDist() {
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
 function rptLedger(d, f, t) {
-  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger') + '<b>Current stock (all dates)</b><div class="tw"><table class="rt"><thead><tr><th>Item</th><th>Unit</th><th class="num">Delivered</th><th class="num">Released</th><th class="num">Returned</th><th class="num">Damaged</th><th class="num">On-hand</th></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
-    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="rt"><thead><tr><th>Date</th><th>Type</th><th>Ref</th><th>Item</th><th>Barangay</th><th class="num">In</th><th class="num">Out</th><th class="num">Damaged</th><th>Handled by</th></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d, f, t) + '</div>';
+  delete SORTS['rpt-stock']; delete SORTS['rpt-ledger'];
+  return '<div class="rpt fadein">' + rptHead('Warehouse Stock & Movement Ledger') + '<b>Current stock (all dates)</b><div class="tw"><table class="rt"><thead><tr id="rsH"></tr></thead><tbody id="rsB"></tbody></table></div><div class="pager no-print" id="rsP" hidden></div>' +
+    '<p style="margin-top:var(--s4)"><b>Movements</b></p><div class="tw"><table class="rt"><thead><tr id="rlH"></tr></thead><tbody id="rlB"></tbody><tfoot id="rlF"></tfoot></table></div><div class="pager no-print" id="rlP" hidden></div>' + rptFoot(d, f, t) + '</div>';
 }
 function drawRptStock() {
-  var d = S.rep.d, res = pgSlice(d.stock, S.rptPg.s);
+  SORT_REDRAW['rpt-stock'] = function () { S.rptPg.s.page = 1; drawRptStock(); };
+  $('#rsH').innerHTML = [['item', 'Item'], ['unit', 'Unit'], ['delivered', 'Delivered', 'num'], ['released', 'Released', 'num'], ['returned', 'Returned', 'num'], ['damaged', 'Damaged', 'num'], ['onHand', 'On-hand', 'num']].map(function (c) { return sortTh('rpt-stock', c[0], c[1], c[2]); }).join('');
+  var d = S.rep.d, res = pgSlice(sortBy(d.stock, 'rpt-stock', function (x, k) { return x[k]; }), S.rptPg.s);
   $('#rsB').innerHTML = res.slice.length ? res.slice.map(function (s) {
     return '<tr><td data-l="Item">' + esc(s.item) + '</td><td data-l="Unit">' + esc(s.unit) + '</td><td data-l="Delivered" class="num">' + n(s.delivered) + '</td><td data-l="Released" class="num">' + n(s.released) + '</td><td data-l="Returned" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
   }).join('') : '<tr><td colspan="7"><div class="empty">No items.</div></td></tr>';
   renderPager($('#rsP'), S.rptPg.s, res, drawRptStock);
 }
 function drawRptLedger() {
-  var d = S.rep.d, res = pgSlice(d.ledger, S.rptPg.l), I = 0, O = 0, D = 0;
+  SORT_REDRAW['rpt-ledger'] = function () { S.rptPg.l.page = 1; drawRptLedger(); };
+  $('#rlH').innerHTML = [['date', 'Date'], ['type', 'Type'], ['ref', 'Ref'], ['item', 'Item'], ['barangay', 'Barangay'], ['inQty', 'In', 'num'], ['outQty', 'Out', 'num'], ['dmgQty', 'Damaged', 'num'], ['by', 'Handled by']].map(function (c) { return sortTh('rpt-ledger', c[0], c[1], c[2]); }).join('');
+  var d = S.rep.d, res = pgSlice(sortBy(d.ledger, 'rpt-ledger', function (x, k) { return x[k]; }), S.rptPg.l), I = 0, O = 0, D = 0;
   d.ledger.forEach(function (x) { I += x.inQty; O += x.outQty; D += x.dmgQty || 0; });
   $('#rlB').innerHTML = res.slice.length ? res.slice.map(function (x) {
     return '<tr><td data-l="Date">' + fd(x.date) + '</td><td data-l="Type">' + esc(x.type) + '</td><td data-l="Ref">' + esc(x.ref) + '</td><td data-l="Item">' + esc(x.item) + '</td><td data-l="Barangay">' + esc(x.barangay) + '</td><td data-l="In" class="num">' + (x.inQty ? n(x.inQty) : '') + '</td><td data-l="Out" class="num">' + (x.outQty ? n(x.outQty) : '') + '</td><td data-l="Damaged" class="num">' + (x.dmgQty ? n(x.dmgQty) : '') + '</td><td data-l="Handled by">' + esc(x.by) + '</td></tr>';
@@ -1791,6 +1877,7 @@ function drawRptLedger() {
 
 /* ---------------- Audit trail ---------------- */
 function renderAudit(force) {
+  delete SORTS.audit;
   $('#content').innerHTML = head('Audit Trail', 'Who did what, and when. Latest 500 events.', '<button class="btn sec sm" id="aRef">' + ic('refresh', 'inline-start') + 'Refresh</button><button class="btn" id="aPrint">' + ic('print', 'inline-start') + 'Print</button>') +
     '<div class="print-head"><b>City Government of Ozamiz · General Services Office</b><h3>Pamaskong Handog 2026 — Audit Trail</h3></div>' +
     '<div class="card fadein"><div class="tools no-print"><div class="t-col grow"><label for="aQ">Filter</label><div class="input-group"><span class="input-addon">' + ic('search') + '</span><input class="input-ctrl" id="aQ" placeholder="User, action, module or details…" autocomplete="off"></div></div></div><div class="tw" id="aBody">' + (DB.audit ? '' : SKEL) + '</div><div class="pager no-print" id="aPager" hidden></div></div>';
@@ -1810,8 +1897,10 @@ function drawAudit() {
   if (!$('#aBody') || !DB.audit) return;
   var q = ($('#aQ').value || '').toLowerCase().trim();
   var list = DB.audit.filter(function (x) { return !q || (x.user + ' ' + x.action + ' ' + x.entity + ' ' + x.details + ' ' + x.record).toLowerCase().indexOf(q) > -1; });
+  SORT_REDRAW.audit = function () { S.auditPg.page = 1; drawAudit(); };
+  list = sortBy(list, 'audit', function (x, k) { return x[k]; });
   var res = pgSlice(list, S.auditPg); S.auditSlice = res.slice;
-  $('#aBody').innerHTML = res.slice.length ? '<table class="rt"><thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Module</th><th>Record</th><th>Details</th></tr></thead><tbody>' +
+  $('#aBody').innerHTML = res.slice.length ? '<table class="rt"><thead><tr>' + [['time', 'Time'], ['user', 'User'], ['role', 'Role'], ['action', 'Action'], ['entity', 'Module'], ['record', 'Record'], ['details', 'Details']].map(function (c) { return sortTh('audit', c[0], c[1]); }).join('') + '</tr></thead><tbody>' +
     res.slice.map(function (x, i) { return '<tr data-ai="' + i + '"><td data-l="Time" style="white-space:nowrap">' + ft(x.time) + '</td><td data-l="User">' + esc(x.user) + '</td><td data-l="Role">' + esc(x.role) + '</td><td data-l="Action">' + badge(x.action) + '</td><td data-l="Module">' + esc(x.entity) + '</td><td data-l="Record">' + esc(x.record) + '</td><td data-l="Details" style="max-width:360px;word-break:break-word">' + esc(x.details) + '</td></tr>'; }).join('') + '</tbody></table>' : emptyHtml('shield', 'No audit events found', 'Try clearing your filter or check back after staff activity.');
   renderPager($('#aPager'), S.auditPg, res, drawAudit);
 }
