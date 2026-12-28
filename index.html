@@ -543,8 +543,7 @@ html[data-theme="teal"] .nav a.on{background:#f0fdfa;color:#0f766e}
   </main>
   <footer class="sfooter">
     <div class="wrap">
-      <div><div class="logo"><span class="seal" role="img" aria-label="Branding logo"></span><div><b id="footBrand">City Government of Ozamiz</b><small id="footSub">General Services Office</small></div></div>
-        <p style="margin-top:var(--s3)" id="footDesc">Pamaskong Handog 2026 &mdash; Daily food pack distribution.</p></div>
+      <div><div class="logo"><span class="seal" role="img" aria-label="Branding logo"></span><div><b id="footBrand">City Government of Ozamiz</b><small id="footSub">General Services Office</small></div></div></div>
       <div><h4>Location</h4><p>Ozamiz City<br>Misamis Occidental, Philippines</p></div>
       <div><h4>Quick links</h4><p><a id="fLogin">Staff login</a></p><p><a id="fTop">Back to top</a></p></div>
     </div>
@@ -754,7 +753,6 @@ function applySettings(raw, skipStore) {
   setTxt('#landBrand', c.brand_name); setTxt('#landSub', c.brand_sub);
   setTxt('#footBrand', c.brand_name); setTxt('#footSub', c.brand_sub);
   setTxt('#copyBrand', c.brand_name);
-  setTxt('#footDesc', c.hero_title + ' — Daily food pack distribution.');
   var ht = $('#heroTitle');
   if (ht) {
     var m = /^(.*\S)\s+(\d{4})$/.exec(c.hero_title);
