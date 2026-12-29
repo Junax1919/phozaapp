@@ -1618,7 +1618,7 @@ document.addEventListener('click', function (ev) {
 });
 function entVal(f, r) {   // the value a record column is sorted by
   if (f.val) return f.val(r);
-  if (f.html) return ({ collectable: 'Collectable', collected: 'Collected', none: 'None' })[collectOfDist(r)] || '';
+  if (f.html) return ({ collectable: 'Collectable', collected: 'Collected', partial: 'Partial', none: 'None' })[collectOfDist(r)] || '';
   if (f.calc) return +f.calc(r) || 0;
   var v = r[f.key];
   if (f.type === 'number') return v === '' || v == null ? '' : +v;
@@ -1986,17 +1986,17 @@ function rptFoot(d, f, t) {
   return '<p class="mut" style="font-size:12px;margin-top:var(--s4)">Goods / Item: ' + esc(S.rep.item || 'All items') + (S.rep.collect ? ' · Showing: ' + (S.rep.collect === 'collectable' ? 'Collectable' : 'Collected') + ' only' : '') + (S.rep.group ? ' · Grouped by: ' + (S.rep.group === 'dist' ? 'Distribution Date' : 'Delivery Date') : '') + ' · Period: ' + (f || t ? fd(f) + ' to ' + fd(t) : 'All dates') + ' · Generated ' + ft(d.generated) + ' by ' + esc(d.by) + '</p>';
 }
 /* Collectable = goods the barangay has not yet returned to the warehouse */
-function collectInfo(r) {
+function collectInfo(r) {   // one rule for the report, the Barangay Distribution table and both filters
   var d = r.delivered, c = r.claimed, u = r.unclaimed, g = r.damaged, m = r.missing || 0;
-  if (!r.dist_date) return { s: 'pending' };                                  // nothing recorded yet
-  if (d > 0 && d === c) return { s: 'none' };                                 // everything was claimed: nothing to collect or return
-  if (d > 0 && c > 0 && !u && !g && m > 0) return { s: 'collectable' };       // claimed recorded, nothing returned or damaged, goods still missing
-  if (c > 0 && (u > 0 || g > 0) && !m) return { s: 'collected' };             // unclaimed / damaged goods recorded and nothing missing
-  return m > 0 ? { s: 'collectable' } : { s: 'none' };                        // partly recorded: collectable while something is unaccounted for
+  if (!r.dist_date) return { s: 'pending' };                                    // nothing recorded yet
+  if (d > 0 && d === c) return { s: 'none' };                                   // everything was claimed: nothing to collect or return
+  if (d > 0 && c > 0 && !u && !g) return { s: 'collectable' };                  // Delivered and Claimed recorded, no Return and no Damaged yet: not returned to the warehouse
+  if (d > 0 && c > 0 && u > 0 && g > 0) return { s: 'collected' };              // Delivered, Claimed, Return and Damaged all recorded: returned / collected
+  return m > 0 ? { s: 'partial' } : { s: 'none' };                              // only one of Return / Damaged recorded, or nothing claimed yet
 }
 function collectCell(r) { return collectBadge(collectInfo(r).s); }
 function collectBadge(c) {
-  return c === 'collectable' ? '<span class="badge b-warn">Collectable</span>' : c === 'collected' ? '<span class="badge b-ok">Collected</span>' : c === 'none' ? '<span class="mut">None</span>' : '—';
+  return c === 'collectable' ? '<span class="badge b-warn">Collectable</span>' : c === 'collected' ? '<span class="badge b-ok">Collected</span>' : c === 'partial' ? '<span class="badge b-info">Partial</span>' : c === 'none' ? '<span class="mut">None</span>' : '—';
 }
 /* Collectable / Collected filter for the Distribution Summary Report */
 function byStatus(d, mode) {
@@ -2010,7 +2010,7 @@ var RPT_COLS = [
   { k: 'delivered', l: 'Delivered', num: 1, sum: 'de', cell: function (r) { return n(r.delivered); } },
   { k: 'dist_date', l: 'Distribution Date', cell: function (r) { return fd(r.dist_date); } },
   { k: 'claimed', l: 'Claimed', num: 1, sum: 'cl', cell: function (r) { return n(r.claimed); } },
-  { k: 'unclaimed', l: 'Unclaimed', num: 1, sum: 'un', cell: function (r) { return n(r.unclaimed); } },
+  { k: 'unclaimed', l: 'Return', num: 1, sum: 'un', cell: function (r) { return n(r.unclaimed); } },
   { k: 'damaged', l: 'Damaged', num: 1, sum: 'dm', cell: function (r) { return n(r.damaged); } },
   { k: 'missing', l: 'Missing', num: 1, sum: 'mi', cell: function (r) { return n(r.missing || 0); } },
   { k: 'collectable', l: 'Collectable', num: 1, cell: collectCell },
@@ -2047,7 +2047,7 @@ function drawRptDist() {
   var d = S.rep.d, gk = S.rep.group === 'dist' ? 'dist_date' : S.rep.group === 'delivery' ? 'delivery_date' : '';
   SORT_REDRAW['rpt-dist'] = function () { S.rptPg.d.page = 1; drawRptDist(); };
   var rows0 = sortBy(d.rows, 'rpt-dist', function (r, k) {   // grouped reports sort the rows inside each date
-    return k === 'collectable' ? ({ collectable: 'Collectable', collected: 'Collected', none: 'None' })[collectInfo(r).s] || '' : k === 'item' ? r.item : k === 'missing' ? (r.missing || 0) : r[k];
+    return k === 'collectable' ? ({ collectable: 'Collectable', collected: 'Collected', partial: 'Partial', none: 'None' })[collectInfo(r).s] || '' : k === 'item' ? r.item : k === 'missing' ? (r.missing || 0) : r[k];
   });
   var list = !gk ? rows0 : rows0.slice().sort(function (a, b) {   // oldest date first, undated last, then barangay and item
     var x = a[gk] || '', y = b[gk] || '';
