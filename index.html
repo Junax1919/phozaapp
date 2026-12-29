@@ -1659,7 +1659,12 @@ function cols(e) {
   var list = S.schema[e].fields.filter(function (f) { return (f.type !== 'textarea' || (f.key === 'remarks' && (e === 'releases' || e === 'distributions'))) && f.type !== 'password' && !f.virtual; });
   if (e === 'distributions') {
     var out = [], lastQty = list.some(function (f) { return f.key === 'missing'; }) ? 'missing' : 'damaged';
+    var canRel = !!(S.perms.releases && S.perms.releases.r);
     list.forEach(function (f) {
+      if (f.key === 'claimed') {   // Qty. Delivered: everything released to this barangay for this good (needs access to Releases)
+        var dv = function (r) { return ((DPAIR || (DPAIR = buildDPair()))[r.barangay_id + '|' + r.item_id] || { del: 0 }).del; };
+        out.push({ key: '_deliv', label: 'Qty. Delivered', type: 'number', val: function (r) { return canRel ? dv(r) : ''; }, html: function (r) { return canRel ? n(dv(r)) : '—'; } });
+      }
       out.push(f.key === 'missing' ? Object.assign({}, f, { bold: true }) : f);   // Missing stands out
       if (f.key === lastQty) {
         out.push({ key: '_total', label: 'Total', type: 'number', plain: true, calc: function (r) { return (Number(r.unclaimed) || 0) + (Number(r.damaged) || 0); } });
