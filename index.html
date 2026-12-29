@@ -163,6 +163,15 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
 .can-drag{cursor:grab}
 .can-drag.dragging,.can-drag.dragging *{cursor:grabbing!important;user-select:none!important}
 @media print{.th-ar{display:none}}
+/* report numbering column; on phones it stays pinned together with the Barangay / Item column next to it */
+.rpt .rt .nc{width:46px;min-width:46px;max-width:46px;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
+@media screen and (max-width:640px){
+  #vApp .rpt .rt tr>.nc:first-child{min-width:46px;max-width:46px}
+  #vApp .rpt .rt tr>:nth-child(2):not([colspan]){position:sticky;left:46px;z-index:1;background:var(--card);white-space:normal;min-width:96px;max-width:38vw;overflow-wrap:break-word;box-shadow:inset -1px 0 0 var(--line)}
+  #vApp .rpt .rt thead tr>.nc:first-child,#vApp .rpt .rt thead tr>:nth-child(2){z-index:3!important;background:var(--surface)}
+  #vApp .rpt .rt tbody tr.grp>td{background:var(--lb-t2)}
+  #vApp .rpt .rt tbody tr.sub>td,#vApp .rpt .rt tfoot td{background:var(--lb-t3)}
+}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
@@ -1506,7 +1515,7 @@ function recordDetails(e, id) {
 function cellDetails(tr) {   // summary tables (landing page, dashboard, reports): show the row's labelled values
   var tbl = tr.closest('table'), heads = [].map.call(tbl.querySelectorAll('thead th'), function (h) { return h.textContent.replace(/[↕▲▼]/g, '').trim(); }), pairs = [], title = '';
   [].forEach.call(tr.cells, function (c, i) {
-    if (c.classList.contains('act') || c.hasAttribute('colspan')) return;
+    if (c.classList.contains('act') || c.classList.contains('nc') || c.hasAttribute('colspan')) return;
     var l = c.getAttribute('data-l') || heads[i] || ''; if (!l) return;
     var v = c.textContent.replace(/\s+/g, ' ').trim(); if (!title) title = v;
     pairs.push({ l: l, v: v });
@@ -2054,28 +2063,28 @@ function drawRptDist() {
     return x !== y ? (!x ? 1 : !y ? -1 : x < y ? -1 : 1) : a.barangay.localeCompare(b.barangay) || a.item.localeCompare(b.item);
   });
   var vis = visCols(), V = vis.length, zero = function () { return { de: 0, cl: 0, un: 0, dm: 0, mi: 0 }; };
-  $('#rdH').innerHTML = vis.map(function (c) { return sortTh('rpt-dist', c.k, c.l, c.num ? 'num' : ''); }).join('');
+  $('#rdH').innerHTML = '<th class="num nc">No.</th>' + vis.map(function (c) { return sortTh('rpt-dist', c.k, c.l, c.num ? 'num' : ''); }).join('');
   var res = pgSlice(list, S.rptPg.d), T = zero(), grp = {};
   function add(o, r) { o.de += r.delivered; o.cl += r.claimed; o.un += r.unclaimed; o.dm += r.damaged; o.mi += r.missing || 0; }
   function sums(o, label, note) {   // subtotal / total cells follow whichever columns are visible
-    return vis.map(function (c, i) { return '<td' + (c.num ? ' class="num"' : '') + '>' + (i === 0 ? label : c.sum ? n(o[c.sum]) : i === 1 && note ? note : '') + '</td>'; }).join('');
+    return '<td class="nc"></td>' + vis.map(function (c, i) { return '<td' + (c.num ? ' class="num"' : '') + '>' + (i === 0 ? label : c.sum ? n(o[c.sum]) : i === 1 && note ? note : '') + '</td>'; }).join('');
   }
   list.forEach(function (r) {
     add(T, r);
     if (gk) { var g = grp[r[gk] || ''] = grp[r[gk] || ''] || Object.assign(zero(), { first: r, last: r, rows: 0 }); g.last = r; g.rows++; add(g, r); }
   });
   var gLabel = function (k) { return k ? fd(k) : (gk === 'dist_date' ? 'No distribution date' : 'No delivery date'); };
-  var html = '', open = null;
+  var html = '', open = null, no = res.start;   // record numbers run on across groups and pages, so the last one is the total
   res.slice.forEach(function (r) {
     var k = r[gk] || '';
     if (gk && open !== k) {
-      html += '<tr class="grp"><td>' + gLabel(k) + '</td>' + (V > 1 ? '<td colspan="' + (V - 1) + '">' + grp[k].rows + ' record' + (grp[k].rows === 1 ? '' : 's') + (grp[k].first === r ? '' : ' · continued') + '</td>' : '') + '</tr>';
+      html += '<tr class="grp"><td class="nc"></td><td>' + gLabel(k) + '</td>' + (V > 1 ? '<td colspan="' + (V - 1) + '">' + grp[k].rows + ' record' + (grp[k].rows === 1 ? '' : 's') + (grp[k].first === r ? '' : ' · continued') + '</td>' : '') + '</tr>';
       open = k;
     }
-    html += '<tr>' + vis.map(function (c) { return '<td data-l="' + c.l + '"' + (c.num ? ' class="num"' : c.cls ? ' class="' + c.cls + '"' : '') + '>' + c.cell(r) + '</td>'; }).join('') + '</tr>';
+    html += '<tr><td data-l="No." class="num nc">' + (no++) + '</td>' + vis.map(function (c) { return '<td data-l="' + c.l + '"' + (c.num ? ' class="num"' : c.cls ? ' class="' + c.cls + '"' : '') + '>' + c.cell(r) + '</td>'; }).join('') + '</tr>';
     if (gk && grp[k].last === r) html += '<tr class="sub">' + sums(grp[k], 'Subtotal', gLabel(k)) + '</tr>';
   });
-  $('#rdB').innerHTML = res.slice.length ? html : '<tr><td colspan="' + V + '"><div class="empty">No records in this period.</div></td></tr>';
+  $('#rdB').innerHTML = res.slice.length ? html : '<tr><td colspan="' + (V + 1) + '"><div class="empty">No records in this period.</div></td></tr>';
   $('#rdF').innerHTML = list.length ? '<tr>' + sums(T, gk ? 'Grand Total' : 'Total', '') + '</tr>' : '';
   renderPager($('#rdP'), S.rptPg.d, res, drawRptDist);
 }
@@ -2086,22 +2095,22 @@ function rptLedger(d, f, t) {
 }
 function drawRptStock() {
   SORT_REDRAW['rpt-stock'] = function () { S.rptPg.s.page = 1; drawRptStock(); };
-  $('#rsH').innerHTML = [['item', 'Item'], ['unit', 'Unit'], ['delivered', 'Delivered', 'num'], ['released', 'Released', 'num'], ['returned', 'Returned', 'num'], ['damaged', 'Damaged', 'num'], ['onHand', 'On-hand', 'num']].map(function (c) { return sortTh('rpt-stock', c[0], c[1], c[2]); }).join('');
+  $('#rsH').innerHTML = '<th class="num nc">No.</th>' + [['item', 'Item'], ['unit', 'Unit'], ['delivered', 'Delivered', 'num'], ['released', 'Released', 'num'], ['returned', 'Returned', 'num'], ['damaged', 'Damaged', 'num'], ['onHand', 'On-hand', 'num']].map(function (c) { return sortTh('rpt-stock', c[0], c[1], c[2]); }).join('');
   var d = S.rep.d, res = pgSlice(sortBy(d.stock, 'rpt-stock', function (x, k) { return x[k]; }), S.rptPg.s);
-  $('#rsB').innerHTML = res.slice.length ? res.slice.map(function (s) {
-    return '<tr><td data-l="Item">' + esc(s.item) + '</td><td data-l="Unit">' + esc(s.unit) + '</td><td data-l="Delivered" class="num">' + n(s.delivered) + '</td><td data-l="Released" class="num">' + n(s.released) + '</td><td data-l="Returned" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
-  }).join('') : '<tr><td colspan="7"><div class="empty">No items.</div></td></tr>';
+  $('#rsB').innerHTML = res.slice.length ? res.slice.map(function (s, i) {
+    return '<tr><td data-l="No." class="num nc">' + (res.start + i) + '</td><td data-l="Item">' + esc(s.item) + '</td><td data-l="Unit">' + esc(s.unit) + '</td><td data-l="Delivered" class="num">' + n(s.delivered) + '</td><td data-l="Released" class="num">' + n(s.released) + '</td><td data-l="Returned" class="num">' + n(s.returned) + '</td><td data-l="Damaged" class="num">' + n(s.damaged) + '</td><td data-l="On-hand" class="num"><b>' + n(s.onHand) + '</b></td></tr>';
+  }).join('') : '<tr><td colspan="8"><div class="empty">No items.</div></td></tr>';
   renderPager($('#rsP'), S.rptPg.s, res, drawRptStock);
 }
 function drawRptLedger() {
   SORT_REDRAW['rpt-ledger'] = function () { S.rptPg.l.page = 1; drawRptLedger(); };
-  $('#rlH').innerHTML = [['date', 'Date'], ['type', 'Type'], ['ref', 'Ref'], ['item', 'Item'], ['barangay', 'Barangay'], ['inQty', 'In', 'num'], ['outQty', 'Out', 'num'], ['dmgQty', 'Damaged', 'num'], ['by', 'Handled by']].map(function (c) { return sortTh('rpt-ledger', c[0], c[1], c[2]); }).join('');
+  $('#rlH').innerHTML = '<th class="num nc">No.</th>' + [['date', 'Date'], ['type', 'Type'], ['ref', 'Ref'], ['item', 'Item'], ['barangay', 'Barangay'], ['inQty', 'In', 'num'], ['outQty', 'Out', 'num'], ['dmgQty', 'Damaged', 'num'], ['by', 'Handled by']].map(function (c) { return sortTh('rpt-ledger', c[0], c[1], c[2]); }).join('');
   var d = S.rep.d, res = pgSlice(sortBy(d.ledger, 'rpt-ledger', function (x, k) { return x[k]; }), S.rptPg.l), I = 0, O = 0, D = 0;
   d.ledger.forEach(function (x) { I += x.inQty; O += x.outQty; D += x.dmgQty || 0; });
-  $('#rlB').innerHTML = res.slice.length ? res.slice.map(function (x) {
-    return '<tr><td data-l="Date">' + fd(x.date) + '</td><td data-l="Type">' + esc(x.type) + '</td><td data-l="Ref">' + esc(x.ref) + '</td><td data-l="Item">' + esc(x.item) + '</td><td data-l="Barangay">' + esc(x.barangay) + '</td><td data-l="In" class="num">' + (x.inQty ? n(x.inQty) : '') + '</td><td data-l="Out" class="num">' + (x.outQty ? n(x.outQty) : '') + '</td><td data-l="Damaged" class="num">' + (x.dmgQty ? n(x.dmgQty) : '') + '</td><td data-l="Handled by">' + esc(x.by) + '</td></tr>';
-  }).join('') : '<tr><td colspan="9"><div class="empty">No movements in this period.</div></td></tr>';
-  $('#rlF').innerHTML = d.ledger.length ? '<tr><td colspan="5">Total</td><td data-l="In" class="num">' + n(I) + '</td><td data-l="Out" class="num">' + n(O) + '</td><td data-l="Damaged" class="num">' + n(D) + '</td><td></td></tr>' : '';
+  $('#rlB').innerHTML = res.slice.length ? res.slice.map(function (x, i) {
+    return '<tr><td data-l="No." class="num nc">' + (res.start + i) + '</td><td data-l="Date">' + fd(x.date) + '</td><td data-l="Type">' + esc(x.type) + '</td><td data-l="Ref">' + esc(x.ref) + '</td><td data-l="Item">' + esc(x.item) + '</td><td data-l="Barangay">' + esc(x.barangay) + '</td><td data-l="In" class="num">' + (x.inQty ? n(x.inQty) : '') + '</td><td data-l="Out" class="num">' + (x.outQty ? n(x.outQty) : '') + '</td><td data-l="Damaged" class="num">' + (x.dmgQty ? n(x.dmgQty) : '') + '</td><td data-l="Handled by">' + esc(x.by) + '</td></tr>';
+  }).join('') : '<tr><td colspan="10"><div class="empty">No movements in this period.</div></td></tr>';
+  $('#rlF').innerHTML = d.ledger.length ? '<tr><td colspan="6">Total</td><td data-l="In" class="num">' + n(I) + '</td><td data-l="Out" class="num">' + n(O) + '</td><td data-l="Damaged" class="num">' + n(D) + '</td><td></td></tr>' : '';
   renderPager($('#rlP'), S.rptPg.l, res, drawRptLedger);
 }
 
