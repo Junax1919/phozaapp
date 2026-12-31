@@ -172,6 +172,8 @@ tfoot td{font-weight:600;background:var(--surface);border-top:1px solid var(--li
   #vApp .rpt .rt tbody tr.grp>td{background:var(--lb-t2)}
   #vApp .rpt .rt tbody tr.sub>td,#vApp .rpt .rt tfoot td{background:var(--lb-t3)}
 }
+/* phones: the top bar shows only the brand; staff sign in through the "Staff login" link in the page footer */
+@media (max-width:640px){#vLanding #goLogin{display:none}}
 .th-sort{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font:inherit;color:inherit;border-radius:4px}
 .th-sort:hover{color:#0b2a5b}.th-sort:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .th-ar{font-size:10px;opacity:.45;line-height:1}th[aria-sort="ascending"] .th-ar,th[aria-sort="descending"] .th-ar{opacity:1}
